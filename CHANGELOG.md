@@ -4,6 +4,16 @@ All notable changes to tesla-tools. The version is the git tag.
 
 ## [Unreleased]
 
+- **Fix: an old reading showed "Unlocked" and "door open, window open" as if current.** A reading
+  taken while someone was in the car (Tesla's `is_user_present`) says nothing about later, so once
+  it's over 10 minutes old the lock lamp shows grey "Lock ? · in use HH:MM" and openings show grey
+  with the time, not red. Model X: a front window that's "open" while its own door is open is the
+  door dropping its window, not an open window. A car that went `offline` after its reading now
+  counts as asleep, like `asleep` already did (doors/boot shut, Sentry/climate off). Red stays for
+  unlocked with nobody in it.
+- **Last reading panel** on the dashboard: what the car itself reported, field by field, nothing
+  inferred: someone in the car, lock, each door and window, boot/frunk, gear, power, speed,
+  climate, Sentry, with the time of the reading.
 - **Fix: a false "parked and UNLOCKED" alert, and a red lock lamp, right after parking.** The read
   that sees Park can land before walk-away lock has locked the doors. An unlocked, empty, parked
   reading now gets a second read 3 minutes later (`UNLOCK_CONFIRM`), and only a car still unlocked

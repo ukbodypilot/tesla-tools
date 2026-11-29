@@ -169,8 +169,10 @@ def status(c) -> dict:
     st = c.execute("SELECT ts, state FROM states ORDER BY ts DESC LIMIT 1").fetchone()
     car = {k: last[k] for k in last.keys() if k != "raw"} if last else {}
     # a car that has gone to sleep since its last reading cannot be in Sentry Mode (Sentry keeps it awake), and the
-    # reading's climate is over too: say what is true now instead of showing the old reading as current
-    slept = bool(st and last and st["state"] == "asleep" and st["ts"] > last["ts"])
+    # reading's climate is over too: say what is true now instead of showing the old reading as current.
+    # "offline" counts too: a parked car that drops off after a reading has (almost always) gone to deep sleep; on
+    # 2026-11-28 the car went online -> offline and the page kept showing a 16:04 open door as current.
+    slept = bool(st and last and st["state"] in ("asleep", "offline") and st["ts"] > last["ts"])
     api = object.__new__(svc.Tesla)   # budget helpers only need .db; use this request's connection
     api.db = c
     return {
@@ -197,7 +199,7 @@ def status(c) -> dict:
             "driver_temp": cl.get("driver_temp_setting"), "cabin_overheat": cl.get("cabin_overheat_protection"),
             "seat_heater_left": cl.get("seat_heater_left"), "defrost": cl.get("is_front_defroster_on"),
             "sentry": False if slept else vs.get("sentry_mode"), "valet": vs.get("valet_mode"),
-            "asleep_since_read": slept,
+            "asleep_since_read": slept, "slept_state": st["state"] if slept else None,
             "speed_limit": (vs.get("speed_limit_mode") or {}).get("active"),
             "software": vs.get("car_version"),
             "update": (vs.get("software_update") or {}).get("status") or None,

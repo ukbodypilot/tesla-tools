@@ -98,8 +98,15 @@ async function refreshStatus() {
   const lockAge = c.ts ? (Date.now() / 1000 - c.ts) : 0;
   const lockAt = lockAge > 10 * 60 ? " " + new Date(c.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
   const unlocked = c.locked === 0 || c.locked === false;
-  setLed("#ledLock", unlocked ? "err" : c.locked ? "ok" : "", (unlocked ? "Unlocked" : c.locked ? "Locked" : "Lock ?") + lockAt);
-  $("#ledLock").title = c.ts ? `Lock state as of the last reading, ${new Date(c.ts * 1000).toLocaleString()}` : "No reading yet";
+  // An old reading taken with someone in the car (Tesla's is_user_present) says nothing about the lock now:
+  // they got out and walk-away lock (or not) happened after it. Grey "Lock ?" instead of a red alarm. Red stays
+  // for unlocked with nobody in it, the case the poller re-checks and emails about.
+  const inUse = unlocked && c.is_user_present && lockAge > 10 * 60;
+  if (inUse) setLed("#ledLock", "", "Lock ? · in use" + lockAt);
+  else setLed("#ledLock", unlocked ? "err" : c.locked ? "ok" : "", (unlocked ? "Unlocked" : c.locked ? "Locked" : "Lock ?") + lockAt);
+  $("#ledLock").title = !c.ts ? "No reading yet" : inUse
+    ? `Last reading (${new Date(c.ts * 1000).toLocaleString()}) was unlocked with someone in the car, so the lock state now is unknown`
+    : `Lock state as of the last reading, ${new Date(c.ts * 1000).toLocaleString()}`;
   const plugged = c.charging_state && c.charging_state !== "Disconnected";
   const charging = ["Charging", "Starting"].includes(c.charging_state);
   setLed("#ledPlug", charging ? "amber" : plugged ? "ok" : "", charging ? "Charging" : "Plugged");
@@ -147,8 +154,9 @@ async function loadDash() {
     ["Climate set to", d.driver_temp != null ? temp(d.driver_temp) : "—"],
     ["Valet mode", yesno(d.valet)],
     ["Speed limit mode", yesno(d.speed_limit)],
-    ["Doors / boot / frunk", openings(d)],
+    ["Doors / boot / frunk", openings(d, c)],
   ]);
+  renderLastRead(s);
   $("#roSpend").textContent = (+s.budget.month).toFixed(2);
   $("#roCap").textContent = (+s.budget.cap).toFixed(2);
   $("#spendFill").style.width = Math.min(100, (s.budget.month / Math.max(0.01, s.budget.cap)) * 100) + "%";
@@ -179,13 +187,53 @@ async function loadNearby() {
     icon: L.divIcon({ className: "", html: '<div class="scpin"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }) })
     .bindTooltip(`${esc(x.name)} · ${x.available_stalls ?? "?"}/${x.total_stalls ?? "?"} free`))).addTo(MAP);
 }
-function openings(d) {
+/* Model X: a front window drops a little whenever its door opens, so the API says "window open". That's the
+   door, not a window: a front window only counts while its own door is shut. */
+function realWindows(d) {
+  const w = { ...(d.windows || {}) };
+  if (d.car_type === "modelx" && d.doors) { if (d.doors.df) w.fd_window = 0; if (d.doors.pf) w.fp_window = 0; }
+  return w;
+}
+function openings(d, c = {}) {
   const any = (o) => Object.values(o || {}).some((v) => v);
-  const doors = any(d.doors), trunks = any(d.trunks), wins = any(d.windows);
   if (d.doors == null) return "—";
+  // The car stays awake while a door, boot or frunk is open, so after it has gone to sleep they're shut.
+  // Windows can stay open while it sleeps, so those are kept.
+  const slept = d.asleep_since_read;
+  const doors = !slept && any(d.doors), trunks = !slept && any(d.trunks), wins = any(realWindows(d));
   const bits = [];
   if (doors) bits.push("door open"); if (trunks) bits.push("boot/frunk open"); if (wins) bits.push("window open");
-  return bits.length ? `<span class="err-t">${bits.join(", ")}</span>` : '<span class="ok-t">all closed</span>';
+  const age = c.ts ? Date.now() / 1000 - c.ts : 0;
+  const at = age > 10 * 60 ? ` <span class="mute">at ${new Date(c.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>` : "";
+  // Same rule as the lock lamp: an old reading taken while someone was in the car is a past fact, not an alarm.
+  if (bits.length && at && c.is_user_present) return `<span class="dim">? · ${bits.join(", ")}</span>${at} <span class="mute">(car in use then)</span>`;
+  if (bits.length) return `<span class="err-t">${bits.join(", ")}</span>${at}`;
+  return slept && (any(d.doors) || any(d.trunks)) ? `<span class="ok-t">all closed</span> <span class="mute">(${esc(d.slept_state)} since the reading)</span>`
+                                                  : '<span class="ok-t">all closed</span>';
+}
+/* "Last reading" panel: what the car itself reported, field by field, with nothing inferred (the lamps and the
+   panels above adjust for sleep and age; this doesn't). */
+function renderLastRead(s) {
+  const c = s.car || {}, d = s.details || {};
+  const el = $("#kvRead"); if (!el) return;
+  if (!c.ts) { el.innerHTML = '<dt>Reading</dt><dd class="mute">none yet</dd>'; return; }
+  const oc = (v) => v == null ? '<span class="mute">—</span>' : v ? '<span class="amb-t">open</span>' : '<span class="dim">closed</span>';
+  const dr = d.doors || {}, wn = d.windows || {}, tr = d.trunks || {};
+  const gear = { P: "Park", D: "Drive", R: "Reverse", N: "Neutral" }[c.shift_state] || (c.shift_state ? esc(c.shift_state) : '<span class="mute">— (none: parked asleep or idle)</span>');
+  $("#readAt").textContent = `(${dtFmt(c.ts, { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" })}, ${ago(c.ts)}; raw)`;
+  kv(el, [
+    ["Someone in the car", yesno(c.is_user_present, "Yes", "No") + ' <span class="mute">is_user_present</span>'],
+    ["Locked", c.locked == null ? '<span class="mute">—</span>' : c.locked ? '<span class="ok-t">Locked</span>' : '<span class="err-t">Unlocked</span>'],
+    ["Doors", `driver ${oc(dr.df)} · passenger ${oc(dr.pf)} · rear left ${oc(dr.dr)} · rear right ${oc(dr.pr)}`],
+    ["Windows", `driver ${oc(wn.fd_window)} · passenger ${oc(wn.fp_window)} · rear left ${oc(wn.rd_window)} · rear right ${oc(wn.rp_window)}`
+      + (d.car_type === "modelx" && ((dr.df && wn.fd_window) || (dr.pf && wn.fp_window)) ? ' <span class="mute">(front window drops while its door is open)</span>' : "")],
+    ["Boot / frunk", `boot ${oc(tr.rear)} · frunk ${oc(tr.front)}`],
+    ["Gear", gear],
+    ["Power", c.power != null ? `${c.power} kW` : '<span class="mute">—</span>'],
+    ["Speed", c.speed != null ? `${dist(c.speed)} ${distU()}/h` : '<span class="mute">—</span>'],
+    ["Climate", yesno(c.is_climate_on)],
+    ["Sentry", yesno(c.sentry_mode)],
+  ]);
 }
 function renderTyres(c) {
   const low = (b) => b != null && b < 2.7;
