@@ -4,6 +4,8 @@ All notable changes to tesla-tools. The version is the git tag.
 
 ## [Unreleased]
 
+## [1.1.0] -- 2026-12-03
+
 - **Fix: an old reading showed "Unlocked" and "door open, window open" as if current.** A reading
   taken while someone was in the car (Tesla's `is_user_present`) says nothing about later, so once
   it's over 10 minutes old the lock lamp shows grey "Lock ? · in use HH:MM" and openings show grey
