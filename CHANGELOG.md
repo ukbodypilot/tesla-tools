@@ -4,25 +4,23 @@ All notable changes to tesla-tools. The version is the git tag.
 
 ## [Unreleased]
 
+## [1.2.0] -- 2026-12-03
+
 - **Daily wake at a set time** (default 07:00, Settings) replaces "wake if no reading for 24 h",
   which drifted around the clock. Set before the usual departure it gives a clean overnight
   reading. One more read 40 minutes later if the car is still online, so a drive that starts before
   it has gone back to sleep is seen.
-
 - **Parked-drain chart reworked.** It showed steps of 0 / 8 / 16 % a day because it took whole-percent
   battery over 3 h. Now: back-to-back readings are one stretch, measured from rated range, 8 h or
   longer, coloured by Sentry on / off / part of the time, with a typical figure for on and for off.
-
 - **Unseen drives on the Trips page:** when the odometer moved between two readings and no drive
   was seen, it's listed with start and end place, miles and battery change, drawn as a dashed
   straight line. No route, times, speed or efficiency.
-
 - **The awake/asleep check is free** (it doesn't appear on Tesla's usage page): no longer counted
   against the budget, carries on when the budget is used up, and now runs every 10 minutes. The car
   is still only read after 30 minutes unbroken online.
-
 - **Fix: a drive could go unseen right after a stop.** A car read as parked with someone still in it
-  (an airport drop-off) wasn't read again for 3 hours, so a drive home in that time was missed and
+  (say, after a drop-off) wasn't read again for 3 hours, so a drive home in that time was missed and
   the car stayed shown at the old place. It's now read again every 30 minutes while it stays
   online, up to 3 times, then back to the 3 h schedule. A sleeping car is never woken for this.
 
