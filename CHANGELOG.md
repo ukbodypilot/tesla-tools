@@ -4,6 +4,11 @@ All notable changes to tesla-tools. The version is the git tag.
 
 ## [Unreleased]
 
+- **Fix: a drive could go unseen right after a stop.** A car read as parked with someone still in it
+  (an airport drop-off) wasn't read again for 3 hours, so a drive home in that time was missed and
+  the car stayed shown at the old place. It's now read again at the next state check while it stays
+  online, up to 3 times, then back to the 3 h schedule. A sleeping car is never woken for this.
+
 ## [1.1.0] -- 2026-12-03
 
 - **Fix: an old reading showed "Unlocked" and "door open, window open" as if current.** A reading

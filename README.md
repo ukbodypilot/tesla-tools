@@ -51,6 +51,8 @@ costs battery. So:
 - The car itself is only read once it has been awake for **two checks in a row**: it is
   driving, charging or in Sentry Mode anyway. A brief self-wake is left alone.
 - While driving it reads every 2 minutes, every 10 while charging, and goes quiet once parked.
+  If someone was still in it at that read, it is read again at the next check or three while it
+  stays online, so a quick drop-off and drive away isn't missed.
 - The only time it wakes the car is if there has been **no reading for 24 hours** (configurable,
   0 = never): one wake, one read, then silence. A failed wake is not retried until the next day.
 - There is a **Read now** button (only if the car is already awake) and a **Wake & read** button
