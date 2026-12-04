@@ -2,8 +2,8 @@
 """Tesla poller for one car: history in SQLite, Prometheus metrics, email alerts.
 
 Sleep-safe by design:
-  * Wakes the car ONLY when it has not been read for STALE_WAKE_AFTER (default 24 h, 0 = never):
-    one wake_up, one read, then silence so it can sleep again.
+  * Wakes the car ONLY once a day at DAILY_WAKE_AT (default 07:00, -1 = never): one wake_up, one
+    read, one more look FOLLOWUP_AFTER later if it is still online, then silence.
   * The routine check is GET /vehicles/{vin}, answered by Tesla's servers, not the car.
   * The car itself (vehicle_data) is only read once it has stayed online for
     ONLINE_BEFORE_READ, i.e. it is staying awake on its own (driving / charging / Sentry), never during a
@@ -58,7 +58,11 @@ OCCUPIED_REREADS = 3         # parked with someone in it: read again at this man
                              # Capped because Tesla's occupied flag can stay on for hours
 UNLOCK_CONFIRM = 3 * 60      # parked+unlocked+empty: re-read this much later before alerting. The read
                              # that sees Park often lands before walk-away lock has locked the doors.
-STALE_WAKE_AFTER = 24 * 3600 # wake + read once if there has been no reading for this long (0 = never)
+DAILY_WAKE_AT = 7 * 3600     # local time of day, in seconds after midnight, to wake + read once (< 0 = never)
+DAILY_WAKE_WINDOW = 30 * 60  # poller not running at that time: do it this late at most, else skip the day
+FOLLOWUP_AFTER = 40 * 60     # one more read this long after the daily one, if still online: the car it
+                             # woke may be driven off before it sleeps, which PARKED_REREAD would miss
+STALE_READ_AFTER = 24 * 3600 # an online car with a reading this old is read without the 30 min wait
 WAKE_WAIT = 10 * 60          # give a woken car this long to come online, then give up
 ONLINE_BEFORE_READ = 30 * 60 # online this long, unbroken, before we touch the car (so a brief self-wake is left alone)
 OCCUPIED_EVERY = 30 * 60     # spacing of the OCCUPIED_REREADS
@@ -87,8 +91,8 @@ SETTINGS = {
     "DRIVING_EVERY": ("num", 1, 15, 60, "While driving, read every (min)", "Polling", ""),
     "CHARGING_EVERY": ("num", 5, 60, 60, "While charging, read every (min)", "Polling", ""),
     "PARKED_REREAD": ("num", 1, 24, 3600, "Parked but awake, re-read every (h)", "Polling", ""),
-    "STALE_WAKE_AFTER": ("num", 0, 168, 3600, "Wake & read if no reading for (h, 0 = never)", "Polling",
-                         "Each wake costs about 2 cents. Failed wakes are not retried."),
+    "DAILY_WAKE_AT": ("num", -1, 23.5, 3600, "Daily wake & read at (hour, -1 = never)", "Polling",
+                      "Local time: 7 = 07:00, 7.5 = 07:30. About 2 cents a day. A failed wake is not retried."),
     "MONTHLY_BUDGET": ("num", 0, 9.5, 1, "Monthly spend cap ($)", "Cost",
                        "Tesla gives a $10 monthly credit, so anything under $10 is a $0 bill."),
     "LOW_BATTERY_PCT": ("num", 5, 50, 1, "Low battery alert below (%)", "Alerts", ""),
@@ -240,8 +244,6 @@ def apply_settings(values: dict) -> dict:
             scale = SETTINGS[k][3]          # values arrive in stored units (seconds, $, bar...)
             if not lo * scale <= v <= hi * scale:
                 raise ValueError(f"{SETTINGS[k][4]}: must be {lo}-{hi}")
-            if k == "STALE_WAKE_AFTER" and 0 < v < 12 * 3600:
-                raise ValueError("wake rule must be 0 (never) or at least 12 h")
             clean[k] = v
         elif kind == "flags":
             clean[k] = {a: bool(v.get(a, ALERT_ON.get(a))) for a in ALERT_ON}
@@ -493,9 +495,7 @@ class Poller:
         self.unlocked_alerted = False
         self.unlock_confirm_at = 0.0   # >0: an unlocked reading waits for this re-read before any alert
         self.waking_since = 0.0
-        # the 24 h wake slot survives a restart: a restart must not be a free retry of a wake that just failed
-        w = self.db.execute("SELECT MAX(ts) FROM events WHERE kind='wake' AND message LIKE 'no reading%'").fetchone()
-        self.next_wake_ok = (w[0] + STALE_WAKE_AFTER) if w and w[0] else 0.0
+        self.followup_at = 0.0         # >0: one more read due after the daily one
         self.actions: queue.Queue = queue.Queue()   # from the web app: "read" | "wake_read"
         self.kick = threading.Event()
         self.next_poll_at = 0.0
@@ -676,6 +676,55 @@ class Poller:
             log.exception("extras sync failed")
             extras._setting(self.db, "extras_last_sync", time.time())   # retry tomorrow, not every loop
 
+    # the daily wake ------------------------------------------------------
+    def daily_slot(self, day: dt.date) -> float:
+        return (dt.datetime.combine(day, dt.time()) + dt.timedelta(seconds=DAILY_WAKE_AT)).timestamp()
+
+    def daily_done(self) -> str | None:
+        r = self.db.execute("SELECT value FROM settings WHERE key='daily_wake_day'").fetchone()
+        return json.loads(r[0]) if r else None
+
+    def daily_due(self) -> bool:
+        now = dt.datetime.fromtimestamp(time.time())
+        if DAILY_WAKE_AT < 0 or self.daily_done() == now.date().isoformat():
+            return False
+        return 0 <= time.time() - self.daily_slot(now.date()) < DAILY_WAKE_WINDOW
+
+    def until_daily(self) -> float:
+        """Seconds until the next daily wake or its follow-up read, so the poll lands on time."""
+        now = time.time()
+        day = dt.date.fromtimestamp(now)
+        due = [self.followup_at] if self.followup_at else []
+        if DAILY_WAKE_AT >= 0:
+            due += [self.daily_slot(day), self.daily_slot(day + dt.timedelta(days=1))]
+        return min((t - now for t in due if t > now), default=float("inf"))
+
+    def daily_wake(self, st: str) -> float | None:
+        """Today's read, waking the car if needed. Marked done first: a failure or a restart is
+        never a second try. Returns the next wait, or None to carry on with the normal step."""
+        now = time.time()
+        extras._setting(self.db, "daily_wake_day", dt.date.fromtimestamp(now).isoformat())
+        self.followup_at = now + FOLLOWUP_AFTER
+        if st == "online":
+            self.event("wake", "daily read: car already awake")
+            self.online_since = self.online_since or now
+            self.read_car()
+            return self.next_wait()
+        code = self.api.wake()
+        self.event("wake", f"daily wake: sent wake_up (HTTP {code})")
+        log.info("daily wake: wake_up -> HTTP %s", code)
+        if code == 200:
+            M.inc("tesla_wakes_total", result="sent")
+            self.waking_since = now
+            return 60
+        M.inc("tesla_wakes_total", result="error")
+        self.followup_at = 0.0
+        return None
+
+    def next_wait(self) -> float:
+        return DRIVING_EVERY if self.mode == "driving" else \
+            CHARGING_EVERY if self.mode == "charging" else STATE_EVERY
+
     def step(self) -> float:
         """Do one action, return seconds until the next one."""
         self.maybe_sync_supercharging()
@@ -697,7 +746,7 @@ class Poller:
         M.set("tesla_online", 1 if st == "online" else 0)
         M.set("tesla_last_state_check_timestamp_seconds", time.time())
 
-        stale = bool(STALE_WAKE_AFTER) and time.time() - self.last_read_ts >= STALE_WAKE_AFTER
+        stale = time.time() - self.last_read_ts >= STALE_READ_AFTER
         if self.waking_since:                       # we woke it: read as soon as it is online
             if st == "online":
                 self.waking_since = 0
@@ -714,7 +763,18 @@ class Poller:
             M.inc("tesla_wakes_total", result="timeout")
             self.event("wake", f"car did not come online within {WAKE_WAIT // 60} min of the wake; not retried")
             self.waking_since = 0
-            self.next_wake_ok = time.time() + STALE_WAKE_AFTER   # no retries: next slot is 24 h on
+            self.followup_at = 0.0
+
+        if self.daily_due():
+            w = self.daily_wake(st)
+            if w is not None:
+                return w
+        elif self.followup_at and time.time() >= self.followup_at:
+            late = time.time() - self.followup_at
+            self.followup_at = 0.0
+            if st == "online" and late < DAILY_WAKE_WINDOW:
+                self.read_car()
+                return self.next_wait()
 
         if st != "online":
             if self.unlock_confirm_at:              # never wake the car just to confirm
@@ -723,18 +783,6 @@ class Poller:
             self.online_since, self.read_this_wake = 0.0, False
             self.occupied_rereads = 0
             self.set_mode("asleep" if st == "asleep" else "unknown")
-            if STALE_WAKE_AFTER and stale and time.time() >= self.next_wake_ok:
-                code = self.api.wake()
-                self.event("wake", f"no reading for {(time.time() - self.last_read_ts) / 3600:.0f} h: "
-                                   f"sent wake_up (HTTP {code})")
-                log.info("no car read for %.1f h: wake_up -> HTTP %s",
-                         (time.time() - self.last_read_ts) / 3600, code)
-                if code == 200:
-                    M.inc("tesla_wakes_total", result="sent")
-                    self.waking_since = time.time()
-                    return 120
-                M.inc("tesla_wakes_total", result="error")
-                self.next_wake_ok = time.time() + STALE_WAKE_AFTER
         elif stale and not self.read_this_wake:     # online, data stale: no need to wait
             self.online_since = self.online_since or time.time()
             self.read_car()
@@ -794,7 +842,7 @@ class Poller:
         failing_since = None
         while True:
             try:
-                wait = self.step()
+                wait = min(self.step(), max(1.0, self.until_daily()))
                 if self.unlock_confirm_at:          # an unlocked reading is waiting for its re-read
                     wait = min(wait, max(30.0, self.unlock_confirm_at - time.time()))
                 failing_since = None
@@ -819,7 +867,7 @@ class Poller:
                         log.exception("web action failed")
                         w = None
                     if w is not None:
-                        self.next_poll_at = time.time() + w
+                        self.next_poll_at = time.time() + min(w, max(1.0, self.until_daily()))
                         M.set("tesla_next_poll_seconds", w)
 
 

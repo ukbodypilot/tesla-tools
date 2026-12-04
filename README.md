@@ -53,8 +53,10 @@ costs battery. So:
 - While driving it reads every 2 minutes, every 10 while charging, and goes quiet once parked.
   If someone was still in it at that read, it is read again up to three times, 30 minutes
   apart, while it stays online, so a quick drop-off and drive away isn't missed.
-- The only time it wakes the car is if there has been **no reading for 24 hours** (configurable,
-  0 = never): one wake, one read, then silence. A failed wake is not retried until the next day.
+- The only time it wakes the car on its own is **once a day at 07:00** (configurable, -1 = never):
+  one wake, one read, and one more read 40 minutes later if it is still online, in case it has been
+  driven off. Set it shortly before your usual departure to get a clean overnight reading. A failed
+  wake is not retried until the next day.
 - There is a **Read now** button (only if the car is already awake) and a **Wake & read** button
   (asks first).
 

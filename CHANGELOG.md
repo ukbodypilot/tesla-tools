@@ -4,6 +4,11 @@ All notable changes to tesla-tools. The version is the git tag.
 
 ## [Unreleased]
 
+- **Daily wake at a set time** (default 07:00, Settings) replaces "wake if no reading for 24 h",
+  which drifted around the clock. Set before the usual departure it gives a clean overnight
+  reading. One more read 40 minutes later if the car is still online, so a drive that starts before
+  it has gone back to sleep is seen.
+
 - **Parked-drain chart reworked.** It showed steps of 0 / 8 / 16 % a day because it took whole-percent
   battery over 3 h. Now: back-to-back readings are one stretch, measured from rated range, 8 h or
   longer, coloured by Sentry on / off / part of the time, with a typical figure for on and for off.

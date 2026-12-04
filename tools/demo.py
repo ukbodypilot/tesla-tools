@@ -130,7 +130,7 @@ c.execute("INSERT INTO settings VALUES('nearby', ?)", (json.dumps({"ts": now - 1
     {"name": "San Francisco, CA - Mission Bay", "location": {"lat": 37.7699, "long": -122.3916}, "distance_miles": 1.8, "available_stalls": 0, "total_stalls": 8, "site_closed": False},
     {"name": "Daly City, CA", "location": {"lat": 37.7046, "long": -122.4697}, "distance_miles": 4.6, "available_stalls": 11, "total_stalls": 16, "site_closed": False}]}}),))
 c.execute("INSERT INTO settings VALUES('extras_last_sync', ?)", (json.dumps(now - 3600),))
-ts.add_event(c, "wake", "no reading for 24 h: sent wake_up (HTTP 200)")
+ts.add_event(c, "wake", "daily wake: sent wake_up (HTTP 200)")
 c.execute("INSERT INTO settings VALUES('sc_last_sync', ?)", (json.dumps(now),))
 c.commit()
 
