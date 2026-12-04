@@ -14,6 +14,7 @@ import statistics
 import charging
 
 TRIP_GAP = 20 * 60          # driving readings further apart than this are separate trips
+UNSEEN_MILES = 0.5          # odometer moved this much between readings no trip covers: a drive nobody saw
 
 
 def _con(db_path: pathlib.Path) -> sqlite3.Connection:
@@ -44,6 +45,7 @@ def trips(db_path, days: float, pack_kwh: float) -> list[dict]:
     rs = _reads(db_path, since)
     places = charging._places()
     out, i = [], 0
+    covered = set()                  # k: the step from rs[k] to rs[k+1] belongs to a trip seen driving
     while i < len(rs):
         if rs[i]["mode"] != "driving":
             i += 1
@@ -54,6 +56,7 @@ def trips(db_path, days: float, pack_kwh: float) -> list[dict]:
         base = rs[i - 1] if i > 0 else None
         end = rs[j + 1] if j + 1 < len(rs) and rs[j + 1]["ts"] - rs[j]["ts"] <= TRIP_GAP * 2 else rs[j]
         drive = rs[i:j + 1]
+        covered.update(range(max(i - 1, 0), j + 1 if end is not drive[-1] else j))
         first = drive[0]
         odo0 = (base or first)["odometer"]
         dist = (end["odometer"] - odo0) if end["odometer"] is not None and odo0 is not None else None
@@ -79,10 +82,35 @@ def trips(db_path, days: float, pack_kwh: float) -> list[dict]:
             "wh_per_mile": round(wh_mi) if wh_mi else None,
             "max_mph": max((r["speed"] or 0) for r in drive),
             "outside_temp": first["outside_temp"],
-            "readings": len(drive), "points": pts,
+            "readings": len(drive), "points": pts, "unseen": False,
         })
         i = j + 1
-    return list(reversed(out))
+    out += [_unseen(a, b, places) for k, (a, b) in enumerate(zip(rs, rs[1:]))
+            if k not in covered and b["ts"] >= since
+            and a["odometer"] is not None and b["odometer"] is not None
+            and b["odometer"] - a["odometer"] >= UNSEEN_MILES]
+    return sorted(out, key=lambda t: t["end"], reverse=True)
+
+
+def _unseen(a: dict, b: dict, places) -> dict:
+    """Driving known only from the odometer: some time between readings a and b, one drive or several.
+    No route, speed or efficiency; the battery change also holds whatever parking drained."""
+    plugged = any(r["charging_state"] not in (None, "Disconnected") for r in (a, b))
+    used = None
+    if not plugged and a["battery_level"] is not None and b["battery_level"] is not None \
+            and a["battery_level"] >= b["battery_level"]:
+        used = round(a["battery_level"] - b["battery_level"], 1)
+    return {
+        "start": a["ts"], "end": b["ts"], "baseline_ts": a["ts"],
+        "from": charging._place(a["latitude"], a["longitude"], places),
+        "to": charging._place(b["latitude"], b["longitude"], places),
+        "from_ll": [a["latitude"], a["longitude"]], "to_ll": [b["latitude"], b["longitude"]],
+        "miles": round(b["odometer"] - a["odometer"], 1), "miles_seen": 0.0,
+        "battery_start": a["battery_level"], "battery_end": b["battery_level"], "pct_used": used,
+        "wh_per_mile": None, "max_mph": None, "outside_temp": None, "readings": 0,
+        "points": [[r["latitude"], r["longitude"]] for r in (a, b) if r["latitude"] is not None],
+        "unseen": True,
+    }
 
 
 def battery(db_path, days: float) -> dict:

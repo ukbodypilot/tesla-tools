@@ -4,6 +4,10 @@ All notable changes to tesla-tools. The version is the git tag.
 
 ## [Unreleased]
 
+- **Unseen drives on the Trips page:** when the odometer moved between two readings and no drive
+  was seen, it's listed with start and end place, miles and battery change, drawn as a dashed
+  straight line. No route, times, speed or efficiency.
+
 - **The awake/asleep check is free** (it doesn't appear on Tesla's usage page): no longer counted
   against the budget, carries on when the budget is used up, and now runs every 10 minutes. The car
   is still only read after 30 minutes unbroken online.

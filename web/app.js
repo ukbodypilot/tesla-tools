@@ -368,16 +368,16 @@ let tripLayer;
 async function loadTrips() {
   if (!S.status) await refreshStatus();
   const trips = await api("api/trips?days=90");
-  const month = trips.filter((t) => new Date(t.start * 1000).getMonth() === new Date().getMonth() && Date.now() / 1000 - t.start < 32 * 86400);
+  const month = trips.filter((t) => new Date(t.end * 1000).getMonth() === new Date().getMonth() && Date.now() / 1000 - t.end < 32 * 86400);
   const miles = month.reduce((a, t) => a + (t.miles || 0), 0);
   const eff = month.filter((t) => t.wh_per_mile); const avgEff = eff.length ? Math.round(eff.reduce((a, t) => a + t.wh_per_mile * t.miles, 0) / eff.reduce((a, t) => a + t.miles, 0)) : null;
   $("#tripTiles").innerHTML = tile(month.length, "trips this month") + tile(`${dist(miles)} ${distU()}`, "driven this month") +
-    tile(whmi(avgEff), "average efficiency (est.)") + tile(trips.length ? speed(Math.max(...trips.map((t) => t.max_mph || 0))) : "—", "top speed seen (90 days)");
+    tile(whmi(avgEff), "average efficiency (est.)") + tile(trips.some((t) => !t.unseen) ? speed(Math.max(...trips.map((t) => t.max_mph || 0))) : "—", "top speed seen (90 days)");
   if (!trips.length) {
     $("#tripTable").innerHTML = '<div class="empty">No trips recorded yet. Drives longer than about 30 minutes will show up here.</div>';
   } else {
     $("#tripTable").innerHTML = `<table><thead><tr><th>When</th><th>From → to</th><th class="n">${distU()}</th><th class="n">Battery</th><th class="n">Efficiency</th><th class="n">Top speed</th></tr></thead><tbody>` +
-      trips.map((t, i) => `<tr data-i="${i}"><td>${dtFmt(t.start)}<div class="mute">${durFmt(t.end - (t.baseline_ts && t.start - t.baseline_ts < 3600 ? t.baseline_ts : t.start))}</div></td>
+      trips.map((t, i) => `<tr data-i="${i}"><td>${t.unseen ? `${dtFmt(t.end)}<div class="mute" title="Known only from the odometer">unseen, after ${dtFmt(t.start)}</div>` : `${dtFmt(t.start)}<div class="mute">${durFmt(t.end - (t.baseline_ts && t.start - t.baseline_ts < 3600 ? t.baseline_ts : t.start))}</div>`}</td>
         <td>${esc(t.from || "elsewhere")} → ${esc(t.to || "elsewhere")}</td><td class="n">${dist(t.miles, 1)}</td>
         <td class="n">${t.battery_start != null ? Math.round(t.battery_start) : "—"}% → ${t.battery_end != null ? Math.round(t.battery_end) : "—"}%</td>
         <td class="n">${whmi(t.wh_per_mile)}</td><td class="n">${speed(t.max_mph)}</td></tr>`).join("") + "</tbody></table>";
@@ -388,7 +388,7 @@ async function loadTrips() {
     $$("#tripTable tr[data-i]").forEach((r) => r.classList.toggle("sel", r.dataset.i == i));
     if (tripLayer) tripLayer.remove();
     const t = trips[i]; if (!t || t.points.length < 1) return;
-    tripLayer = L.layerGroup([L.polyline(t.points, { color: "#ffb23e", weight: 4 }),
+    tripLayer = L.layerGroup([L.polyline(t.points, { color: "#ffb23e", weight: t.unseen ? 2 : 4, dashArray: t.unseen ? "6 8" : null }),
       L.circleMarker(t.points[0], { radius: 6, color: "#63d46f", fillOpacity: 1 }).bindTooltip("Start"),
       L.circleMarker(t.points[t.points.length - 1], { radius: 6, color: "#ff5446", fillOpacity: 1 }).bindTooltip("End")]).addTo(TMAP);
     TMAP.fitBounds(L.latLngBounds(t.points), { padding: [30, 30], maxZoom: 15 });
