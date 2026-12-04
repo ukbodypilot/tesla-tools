@@ -4,9 +4,13 @@ All notable changes to tesla-tools. The version is the git tag.
 
 ## [Unreleased]
 
+- **The awake/asleep check is free** (it doesn't appear on Tesla's usage page): no longer counted
+  against the budget, carries on when the budget is used up, and now runs every 10 minutes. The car
+  is still only read after 30 minutes unbroken online.
+
 - **Fix: a drive could go unseen right after a stop.** A car read as parked with someone still in it
   (an airport drop-off) wasn't read again for 3 hours, so a drive home in that time was missed and
-  the car stayed shown at the old place. It's now read again at the next state check while it stays
+  the car stayed shown at the old place. It's now read again every 30 minutes while it stays
   online, up to 3 times, then back to the 3 h schedule. A sleeping car is never woken for this.
 
 ## [1.1.0] -- 2026-12-03

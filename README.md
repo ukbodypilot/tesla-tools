@@ -46,13 +46,13 @@ something needs attention.
 A parked Tesla goes to sleep after a quiet spell; anything that talks to it resets that clock and
 costs battery. So:
 
-- The routine check (every 30 minutes by default) asks **Tesla's servers** whether the car is
+- The routine check (every 10 minutes by default, free) asks **Tesla's servers** whether the car is
   asleep. That request never reaches the car.
-- The car itself is only read once it has been awake for **two checks in a row**: it is
+- The car itself is only read once it has been awake for **30 minutes** unbroken: it is
   driving, charging or in Sentry Mode anyway. A brief self-wake is left alone.
 - While driving it reads every 2 minutes, every 10 while charging, and goes quiet once parked.
-  If someone was still in it at that read, it is read again at the next check or three while it
-  stays online, so a quick drop-off and drive away isn't missed.
+  If someone was still in it at that read, it is read again up to three times, 30 minutes
+  apart, while it stays online, so a quick drop-off and drive away isn't missed.
 - The only time it wakes the car is if there has been **no reading for 24 hours** (configurable,
   0 = never): one wake, one read, then silence. A failed wake is not retried until the next day.
 - There is a **Read now** button (only if the car is already awake) and a **Wake & read** button
@@ -67,7 +67,8 @@ battery used.
 Tesla charges per request (500 data requests or 50 wakes per $1) and gives each developer
 account a **$10 monthly credit**. tesla-tools counts every request at those list prices and stops
 for the rest of the month at a cap you set (default **$8**), paced day by day so it can't spend the
-whole budget early. A car that mostly sleeps costs about $3–4 a month in background checks, plus
+whole budget early. The awake/asleep checks don't appear on Tesla's usage page and are counted as
+free. A car that mostly sleeps costs little beyond its reads, plus
 about 30¢ for the daily alerts, service, software and Supercharger-history syncs. The
 spend shown on the page is this estimate; your real bill is on Tesla's developer dashboard.
 Setting a small billing limit there as well is a good backstop.

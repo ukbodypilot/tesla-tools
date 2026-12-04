@@ -5,8 +5,8 @@ Sleep-safe by design:
   * Wakes the car ONLY when it has not been read for STALE_WAKE_AFTER (default 24 h, 0 = never):
     one wake_up, one read, then silence so it can sleep again.
   * The routine check is GET /vehicles/{vin}, answered by Tesla's servers, not the car.
-  * The car itself (vehicle_data) is only read once it has been online for two checks in a
-    row, i.e. it is staying awake on its own (driving / charging / Sentry), never during a
+  * The car itself (vehicle_data) is only read once it has stayed online for
+    ONLINE_BEFORE_READ, i.e. it is staying awake on its own (driving / charging / Sentry), never during a
     brief self-wake. Parked-and-awake is re-read at most every PARKED_REREAD
     (sooner, a few times, if someone was still in the car: they may be about to drive off).
   * A spend guard (MONTHLY_BUDGET, paced per day) keeps usage under Tesla's $10/month
@@ -50,7 +50,7 @@ VIN = CONF["vin"]                          # blank: resolved from the account at
 METRICS_ADDR = CONF["listen_addr"]         # web page + /metrics
 GRAFANA_URL = CONF["grafana_url"]
 
-STATE_EVERY = 30 * 60        # cloud-only "asleep or online?" check (~$3/month if Tesla bills it)
+STATE_EVERY = 10 * 60        # cloud-only "asleep or online?" check. Tesla does not bill it
 DRIVING_EVERY = 2 * 60       # car reads while in gear
 CHARGING_EVERY = 10 * 60     # car reads while charging
 PARKED_REREAD = 3 * 3600     # parked but staying awake anyway (e.g. Sentry)
@@ -60,10 +60,12 @@ UNLOCK_CONFIRM = 3 * 60      # parked+unlocked+empty: re-read this much later be
                              # that sees Park often lands before walk-away lock has locked the doors.
 STALE_WAKE_AFTER = 24 * 3600 # wake + read once if there has been no reading for this long (0 = never)
 WAKE_WAIT = 10 * 60          # give a woken car this long to come online, then give up
-ONLINE_STREAK_NEEDED = 2     # consecutive online state checks before we touch the car
+ONLINE_BEFORE_READ = 30 * 60 # online this long, unbroken, before we touch the car (so a brief self-wake is left alone)
+OCCUPIED_EVERY = 30 * 60     # spacing of the OCCUPIED_REREADS
 # Tesla gives each developer account a $10/month credit: stay under it and the bill is $0.
 MONTHLY_BUDGET = 8.00        # estimated $ per calendar month; polling stops when reached
-PRICE = {"vehicle": 1 / 500, "vehicle_data": 1 / 500, "extras": 1 / 500, "charging_history": 1 / 500, "wake_up": 1 / 50}
+PRICE = {"vehicle": 0.0,     # the state check: absent from Tesla's usage page (compared 2026-12)
+          "vehicle_data": 1 / 500, "extras": 1 / 500, "charging_history": 1 / 500, "wake_up": 1 / 50}
 NEARBY_EVERY = 3600          # nearby Superchargers: at most hourly, and only when a read shows the car awake  # $ per call, Tesla's list prices
 
 LOW_BATTERY_PCT = 20
@@ -81,7 +83,7 @@ UNITS = {"distance": "mi", "pressure": "psi", "temp": "F"}
 # call time, so a change takes effect on the next loop).
 SETTINGS = {
     "STATE_EVERY": ("num", 10, 120, 60, "Asleep/awake check every (min)", "Polling",
-                    "Cloud-only check that never touches the car. Shorter catches trips sooner but costs more."),
+                    "Free, cloud-only check that never touches the car."),
     "DRIVING_EVERY": ("num", 1, 15, 60, "While driving, read every (min)", "Polling", ""),
     "CHARGING_EVERY": ("num", 5, 60, 60, "While charging, read every (min)", "Polling", ""),
     "PARKED_REREAD": ("num", 1, 24, 3600, "Parked but awake, re-read every (h)", "Polling", ""),
@@ -333,6 +335,8 @@ class Tesla:
 
     def can_afford(self, endpoint: str) -> bool:
         price = PRICE.get(endpoint, 1 / 500)
+        if not price:                   # free calls carry on when the budget is gone
+            return True
         return (self.spent() + price <= MONTHLY_BUDGET
                 and self.spent_today() + price <= self.daily_allowance())
 
@@ -480,7 +484,7 @@ class Poller:
         self.api = Tesla(self.db)
         self.mail = Mailer(self.db)
         self.api.export_spend()
-        self.streak = 0
+        self.online_since = 0.0        # first of the unbroken run of "online" checks
         self.mode = "unknown"          # asleep | online | parked | driving | charging | unknown
         self.last_read_ts = 0.0
         self.read_this_wake = False
@@ -530,15 +534,24 @@ class Poller:
         for m in ("asleep", "online", "parked", "driving", "charging", "unknown"):
             M.set("tesla_mode", 1 if m == mode else 0, mode=m)
 
+    def check_budget(self):
+        """A read was refused: email once if it's the month's cap (not just today's share)."""
+        month = dt.date.today().strftime("%Y-%m")
+        if self.api.spent() + PRICE["vehicle_data"] > MONTHLY_BUDGET and not self.mail.recent("budget", month, 40 * 86400):
+            self.mail.send("budget", month, f"Monthly budget ${MONTHLY_BUDGET:.2f} reached",
+                           f"Estimated Tesla API spend this month is ${self.api.spent():.2f}. "
+                           "Car reads are paused until the 1st so the bill stays at $0.")
+
     # one read of the car ----------------------------------------------
     def read_car(self):
         code, r = self.api.vehicle_data()
         if code == -1:                    # out of budget: stop reading, fall back to state checks
             M.set("tesla_budget_paused", 1)
+            self.check_budget()
             self.set_mode("online")
             return
         if code == 408:                   # went to sleep / unreachable: never wake it
-            self.streak = 0
+            self.online_since = 0.0
             self.set_mode("asleep")
             return
         if code != 200 or not r:
@@ -555,6 +568,7 @@ class Poller:
                         [int(now), mode, *[f[c] for c in READ_COLS], gzip.compress(json.dumps(r).encode())])
         self.db.commit()
         self.last, self.last_read_ts, self.read_this_wake = f, now, True
+        M.set("tesla_budget_paused", 0)
         self.export(f, now)
         if mode != "parked" or not f["is_user_present"]:
             self.occupied_rereads = 0
@@ -676,17 +690,8 @@ class Poller:
 
         st = self.api.state()
         if st is None:
-            if not self.api.can_afford("vehicle"):
-                month = dt.date.today().strftime("%Y-%m")
-                if self.api.spent() + PRICE["vehicle"] > MONTHLY_BUDGET and not self.mail.recent("budget", month, 40 * 86400):
-                    self.mail.send("budget", month, f"Monthly budget ${MONTHLY_BUDGET:.2f} reached",
-                                   f"Estimated Tesla API spend this month is ${self.api.spent():.2f}. "
-                                   "Polling is paused until the 1st so the bill stays at $0.")
-                M.set("tesla_budget_paused", 1)
-                return STATE_EVERY
             M.inc("tesla_poller_errors_total", where="state")
             return STATE_EVERY
-        M.set("tesla_budget_paused", 0)
         self.db.execute("INSERT INTO states VALUES(?,?)", (int(time.time()), st))
         self.db.commit()
         M.set("tesla_online", 1 if st == "online" else 0)
@@ -696,7 +701,7 @@ class Poller:
         if self.waking_since:                       # we woke it: read as soon as it is online
             if st == "online":
                 self.waking_since = 0
-                self.streak, self.read_this_wake = 1, False
+                self.online_since, self.read_this_wake = time.time(), False
                 self.set_mode("online")
                 log.info("woken car is online, reading once")
                 self.event("wake", "woken car came online; read it once")
@@ -715,7 +720,7 @@ class Poller:
             if self.unlock_confirm_at:              # never wake the car just to confirm
                 self.unlock_confirm_at = 0.0
                 self.event("unlock_check", f"Car went {st or 'unreachable'} before the unlock re-read: no alert")
-            self.streak, self.read_this_wake = 0, False
+            self.online_since, self.read_this_wake = 0.0, False
             self.occupied_rereads = 0
             self.set_mode("asleep" if st == "asleep" else "unknown")
             if STALE_WAKE_AFTER and stale and time.time() >= self.next_wake_ok:
@@ -730,22 +735,22 @@ class Poller:
                     return 120
                 M.inc("tesla_wakes_total", result="error")
                 self.next_wake_ok = time.time() + STALE_WAKE_AFTER
-        elif stale and not self.read_this_wake:     # online, data stale: no need to wait for a streak
-            self.streak += 1
+        elif stale and not self.read_this_wake:     # online, data stale: no need to wait
+            self.online_since = self.online_since or time.time()
             self.read_car()
             return DRIVING_EVERY if self.mode == "driving" else \
                 CHARGING_EVERY if self.mode == "charging" else STATE_EVERY
         else:
-            self.streak += 1
+            self.online_since = self.online_since or time.time()
             if self.mode in ("asleep", "unknown"):
                 self.set_mode("online")
-            staying_awake = self.streak >= ONLINE_STREAK_NEEDED
+            staying_awake = time.time() - self.online_since >= ONLINE_BEFORE_READ - 60
             due = not self.read_this_wake or time.time() - self.last_read_ts >= PARKED_REREAD
             confirm = self.unlock_confirm_at and time.time() >= self.unlock_confirm_at
             # someone was still in it at the last read: don't sit out PARKED_REREAD, they may drive off
             occupied = (self.mode == "parked" and bool(self.last and self.last["is_user_present"])
                         and self.occupied_rereads < OCCUPIED_REREADS
-                        and time.time() - self.last_read_ts >= STATE_EVERY - 60)
+                        and time.time() - self.last_read_ts >= OCCUPIED_EVERY - 60)
             if (staying_awake and (due or occupied)) or confirm:
                 if occupied and not (due or confirm):
                     self.occupied_rereads += 1

@@ -595,7 +595,7 @@ async function loadSettings() {
       : '<p class="mute">The password can only be changed from home.</p>'}
     </div></div>`;
   $("#setGrid").innerHTML = html;
-  $("#costText").textContent = `Background checks alone cost about ${money(SET.baseline_cost_month)} a month at this setting (if Tesla bills them).`;
+  $("#costText").textContent = "Background awake/asleep checks are free. Car reads, daily syncs and wakes are what cost money.";
   $("#btnPw")?.addEventListener("click", async () => {
     try { SET = await api("api/password", { method: "POST", body: { password: $("#pw1").value } }); toast("Password set. Remote access is on."); loadSettings(); } catch (e) { toast(e.message); }
   });

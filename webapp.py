@@ -229,9 +229,7 @@ def settings_payload(c, acc: str) -> dict:
         v = vals[k]
         out.append({"key": k, "kind": kind, "min": lo, "max": hi, "label": label, "group": group, "help": help_,
                     "value": round(v / scale, 3) if kind == "num" else v})
-    per_month = 30 * 86400 / svc.STATE_EVERY * svc.PRICE["vehicle"]
     return {"settings": out, "alert_kinds": list(svc.ALERT_ON),
-            "baseline_cost_month": round(per_month, 2),
             "password_set": bool(_get_setting(c, "web_password_hash")),
             "can_set_password": acc == "local",
             "access": acc}
