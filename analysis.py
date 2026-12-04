@@ -6,6 +6,7 @@ trip (where the car was parked) supplies the true start odometer, battery and pl
 """
 from __future__ import annotations
 
+import bisect
 import datetime as dt
 import pathlib
 import sqlite3
@@ -15,6 +16,8 @@ import charging
 
 TRIP_GAP = 20 * 60          # driving readings further apart than this are separate trips
 UNSEEN_MILES = 0.5          # odometer moved this much between readings no trip covers: a drive nobody saw
+DRAIN_MIN_HOURS = 8         # shorter parked stretches say little: range wobbles by a mile or so
+DRAIN_CHARGE_MILES = 3.0    # range up by more than this while "unplugged": charged between readings
 
 
 def _con(db_path: pathlib.Path) -> sqlite3.Connection:
@@ -30,7 +33,7 @@ def _reads(db_path, since: float) -> list[dict]:
         start = prev["ts"] if prev else since
         return [dict(r) for r in c.execute(
             "SELECT ts, mode, battery_level, battery_range, charging_state, odometer, latitude, longitude, "
-            "speed, shift_state, outside_temp FROM reads WHERE ts >= ? ORDER BY ts", (start,))]
+            "speed, shift_state, outside_temp, sentry_mode FROM reads WHERE ts >= ? ORDER BY ts", (start,))]
 
 
 def track(db_path, since: float, until: float | None = None) -> list[list]:
@@ -113,22 +116,62 @@ def _unseen(a: dict, b: dict, places) -> dict:
     }
 
 
+def _sentry_between(a: dict, b: dict, states: list) -> str:
+    """"on", "off" or "mixed" for the time between two readings. Sentry keeps a car awake, so a
+    reading that said Sentry followed by mostly sleep means it was switched off after the reading."""
+    seen = [s["state"] == "online" for s in states[bisect.bisect_right(states, a["ts"], key=lambda s: s["ts"]):
+                                                    bisect.bisect_left(states, b["ts"], key=lambda s: s["ts"])]]
+    awake = sum(seen) / len(seen) if seen else None
+    if a["sentry_mode"]:
+        return "on" if awake is None or awake >= 0.8 else "off" if awake <= 0.2 else "mixed"
+    return "mixed" if b["sentry_mode"] and awake is not None and awake >= 0.5 else "off"
+
+
+def drain_stretches(rs: list[dict], states: list) -> list[dict]:
+    """Battery lost while parked and unplugged. Back-to-back readings with the car unmoved are one
+    stretch (split where Sentry changes), measured by rated range: battery % comes in whole numbers,
+    which over a few hours turns into big steps."""
+    fulls = [r["battery_range"] / r["battery_level"] * 100 for r in rs
+             if r["battery_range"] and (r["battery_level"] or 0) >= 20]
+    if not fulls:
+        return []
+    full = statistics.median(fulls)
+    runs: list[list] = []                       # [first reading, last reading, sentry]
+    for a, b in zip(rs, rs[1:]):
+        if not (all(r["charging_state"] in (None, "Disconnected") and r["mode"] != "driving"
+                    and r["odometer"] is not None and r["battery_range"] is not None for r in (a, b))
+                and abs(b["odometer"] - a["odometer"]) < 0.2
+                and b["battery_range"] - a["battery_range"] <= DRAIN_CHARGE_MILES):
+            continue
+        sentry = _sentry_between(a, b, states)
+        if runs and runs[-1][1] is a and runs[-1][2] == sentry:
+            runs[-1][1] = b
+        else:
+            runs.append([a, b, sentry])
+    out = []
+    for a, b, sentry in runs:
+        hours = (b["ts"] - a["ts"]) / 3600
+        if hours < DRAIN_MIN_HOURS:
+            continue
+        lost = max(0.0, a["battery_range"] - b["battery_range"])
+        out.append({"from": a["ts"], "to": b["ts"], "hours": round(hours, 1), "sentry": sentry,
+                    "miles_lost": round(lost, 1), "pct_per_day": round(lost / full * 100 / hours * 24, 2)})
+    return out
+
+
 def battery(db_path, days: float) -> dict:
     since = dt.datetime.now().timestamp() - days * 86400
     rs = [r for r in _reads(db_path, since) if r["battery_level"] is not None]
     series = [[r["ts"], r["battery_level"], r["battery_range"],
                round(r["battery_range"] / r["battery_level"] * 100, 1) if r["battery_range"] and r["battery_level"] else None]
               for r in rs if r["ts"] >= since]
-    drains = []
-    for a, b in zip(rs, rs[1:]):
-        hours = (b["ts"] - a["ts"]) / 3600
-        unplugged = a["charging_state"] in (None, "Disconnected") and b["charging_state"] in (None, "Disconnected")
-        still = a["odometer"] is not None and b["odometer"] is not None and abs(b["odometer"] - a["odometer"]) < 0.2
-        if hours >= 3 and unplugged and still and b["battery_level"] <= a["battery_level"]:
-            drains.append({"from": a["ts"], "to": b["ts"], "hours": round(hours, 1),
-                           "pct_per_day": round((a["battery_level"] - b["battery_level"]) / hours * 24, 2)})
     with _con(db_path) as c:
-        states = c.execute("SELECT ts, state FROM states WHERE ts >= ? ORDER BY ts", (since,)).fetchall()
+        every = c.execute("SELECT ts, state FROM states WHERE ts >= ? ORDER BY ts",
+                          (rs[0]["ts"] if rs else since,)).fetchall()
+    states = [s for s in every if s["ts"] >= since]
+    drains = [d for d in drain_stretches(rs, every) if d["to"] >= since]
+    medians = {k: round(statistics.median(v), 2) if v else None
+               for k in ("on", "off") for v in [[d["pct_per_day"] for d in drains if d["sentry"] == k]]}
     awake: dict[str, list[int]] = {}
     for s in states:
         d = dt.date.fromtimestamp(s["ts"]).isoformat()
@@ -139,7 +182,7 @@ def battery(db_path, days: float) -> dict:
     return {
         "series": series,
         "drains": drains[-30:],
-        "drain_median": statistics.median([d["pct_per_day"] for d in drains]) if drains else None,
+        "drain_median": medians,
         "awake_by_day": [[d, round(v[0] / v[1] * 100)] for d, v in sorted(awake.items())],
         "range_at_100_latest": full[-1] if full else None,
         "range_at_100_first": full[0] if full else None,

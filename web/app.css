@@ -108,6 +108,8 @@ tbody tr[data-i] { cursor: pointer; }
 .chart .line { fill: none; stroke: var(--t-accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart .area { fill: color-mix(in srgb, var(--t-accent) 12%, transparent); stroke: none; }
 .chart .bar { fill: var(--t-accent); }
+.chart .bar.s-off { fill: #63d46f; }
+.chart .bar.s-mixed { fill: #8a8f98; }
 .chart .bar:hover, .chart .bar.hl { fill: #ffc965; }
 .chart .xh { stroke: var(--t-text-dim); stroke-width: 1; stroke-dasharray: 3 3; }
 .chart .dot { fill: var(--t-accent); stroke: var(--t-panel); stroke-width: 2; }

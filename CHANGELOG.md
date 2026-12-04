@@ -4,6 +4,10 @@ All notable changes to tesla-tools. The version is the git tag.
 
 ## [Unreleased]
 
+- **Parked-drain chart reworked.** It showed steps of 0 / 8 / 16 % a day because it took whole-percent
+  battery over 3 h. Now: back-to-back readings are one stretch, measured from rated range, 8 h or
+  longer, coloured by Sentry on / off / part of the time, with a typical figure for on and for off.
+
 - **Unseen drives on the Trips page:** when the odometer moved between two readings and no drive
   was seen, it's listed with start and end place, miles and battery change, drawn as a dashed
   straight line. No route, times, speed or efficiency.

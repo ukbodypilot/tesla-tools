@@ -345,9 +345,9 @@ function barChart(el, bars, o = {}) {
   const every = Math.ceil(bars.length / Math.max(3, Math.floor(W / 70)));
   let rects = "";
   bars.forEach((b, i) => {
-    const x = L0 + i * bw + gap / 2, w = Math.max(1, bw - gap), y = Y(b[1]), h = Math.max(0, H - B0 - y);
+    const x = L0 + i * bw + gap / 2, w = Math.max(1, bw - gap), h = Math.max(o.minH || 0, H - B0 - Y(b[1])), y = H - B0 - h;
     const r = Math.min(4, w / 2, h);
-    rects += h > 0 ? `<path class="bar" data-i="${i}" d="M${x},${H - B0}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${H - B0}Z"/>` : "";
+    rects += h > 0 ? `<path class="bar ${b[4] || ""}" data-i="${i}" d="M${x},${H - B0}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${H - B0}Z"/>` : "";
     rects += `<rect data-i="${i}" x="${L0 + i * bw}" y="${T0}" width="${bw}" height="${H - T0 - B0}" fill="transparent"/>`;
     if (i % every === 0) ax += `<text x="${x + w / 2}" y="${H - 6}" text-anchor="middle">${esc(b[2] ?? b[0])}</text>`;
   });
@@ -532,17 +532,18 @@ $("#svcSync").addEventListener("click", async (e) => {
 async function loadBattery() {
   if (!S.status) await refreshStatus();
   const b = await api(`api/battery?days=${S.days}`);
+  const perDay = (v) => v != null ? v.toFixed(1) + " %/day" : "—";
   const ser = b.series;
   const full = ser.filter((p) => p[3]).map((p) => [p[0], U().distance === "km" ? p[3] * 1.609344 : p[3]]);
   const wear = b.range_at_100_first && b.range_at_100_latest ? ((b.range_at_100_latest - b.range_at_100_first) / b.range_at_100_first * 100) : null;
   $("#battTiles").innerHTML = tile(b.range_at_100_latest ? `${dist(b.range_at_100_latest)} ${distU()}` : "—", "range at 100% (latest)") +
     tile(wear != null ? (wear >= 0 ? "+" : "") + wear.toFixed(1) + "%" : "—", `change over ${S.days} days`) +
-    tile(b.drain_median != null ? b.drain_median.toFixed(2) + " %/day" : "—", "typical loss while parked") +
+    tile(perDay(b.drain_median.off), "typical loss parked, Sentry off") + tile(perDay(b.drain_median.on), "typical loss parked, Sentry on") +
     tile(b.awake_by_day.length ? Math.round(b.awake_by_day.reduce((a, d) => a + d[1], 0) / b.awake_by_day.length) + "%" : "—", "time awake (average)");
   lineChart($("#battChart"), ser.map((p) => [p[0], p[1]]), { yMin: 0, yMax: 100, fmtY: (v) => v + "%", fmtTip: (v) => Math.round(v) + "%" });
   lineChart($("#fullChart"), full, { fmtY: (v) => Math.round(v), fmtTip: (v) => Math.round(v) + " " + distU(), step: false });
   barChart($("#drainChart"), b.drains.map((d) => [d.to, d.pct_per_day, new Date(d.to * 1000).toLocaleDateString([], { day: "numeric", month: "short" }),
-    `${d.hours} h parked, ending ${dtFmt(d.to)}`]), { fmt: (v) => v.toFixed(2) + " %/day" });
+    `${d.hours} h parked, Sentry ${d.sentry}, ending ${dtFmt(d.to)}`, "s-" + d.sentry]), { fmt: (v) => v.toFixed(1) + " %/day", minH: 2 });
   barChart($("#awakeChart"), b.awake_by_day.map((d) => [d[0], d[1], d[0].slice(5), d[0]]), { fmt: (v) => v + "% awake", yMin1: 100 });
 }
 $$("[data-days]").forEach((btn) => btn.addEventListener("click", () => {
