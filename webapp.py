@@ -18,6 +18,7 @@ import json
 import logging
 import mimetypes
 import pathlib
+import re
 import secrets
 import sqlite3
 import threading
@@ -151,7 +152,14 @@ def _static(h, rel: str):
     ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
     if p.suffix == ".woff2":
         ctype = "font/woff2"
-    _send(h, 200, p.read_bytes(), ctype + ("; charset=utf-8" if ctype.startswith(("text/", "application/javascript")) else ""))
+    body = p.read_bytes()
+    if p.suffix == ".html":
+        # static files are cached for an hour: tag each local js/css link with its file's mtime so a new
+        # version is fetched the moment it changes (the page itself is never cached)
+        body = re.sub(rb'(static/[\w./-]+\.(?:js|css))"',
+                      lambda m: m.group(1) + b"?v=%d\"" % int((WEB / m.group(1)[7:].decode()).stat().st_mtime)
+                      if (WEB / m.group(1)[7:].decode()).is_file() else m.group(0), body)
+    _send(h, 200, body, ctype + ("; charset=utf-8" if ctype.startswith(("text/", "application/javascript")) else ""))
 
 
 # ------------------------------------------------------------------ data

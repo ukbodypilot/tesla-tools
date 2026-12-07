@@ -4,6 +4,10 @@ All notable changes to tesla-tools. The version is the git tag.
 
 ## [Unreleased]
 
+- **Fix: an update could take up to an hour to show.** Scripts and styles are cached for an hour,
+  so a browser kept the old app.js after an upgrade. The page now links each one with its file's
+  modification time (`app.js?v=…`), so a changed file is fetched straight away.
+
 ## [1.3.0] -- 2026-12-07
 
 - **Sentry turned off automatically at Home** (Settings > Sentry at home, off by default). When a
