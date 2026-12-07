@@ -552,8 +552,8 @@ async function loadBattery() {
     tile(b.awake_by_day.length ? Math.round(b.awake_by_day.reduce((a, d) => a + d[1], 0) / b.awake_by_day.length) + "%" : "—", "time awake (average)");
   lineChart($("#battChart"), ser.map((p) => [p[0], p[1]]), { yMin: 0, yMax: 100, fmtY: (v) => v + "%", fmtTip: (v) => Math.round(v) + "%" });
   lineChart($("#fullChart"), full, { fmtY: (v) => Math.round(v), fmtTip: (v) => Math.round(v) + " " + distU(), step: false });
-  barChart($("#drainChart"), b.drains.map((d) => [d.to, d.pct_per_day, new Date(d.to * 1000).toLocaleDateString([], { day: "numeric", month: "short" }),
-    `${d.hours} h parked, Sentry ${d.sentry}, ending ${dtFmt(d.to)}`, "s-" + d.sentry]), { fmt: (v) => v.toFixed(1) + " %/day", minH: 2 });
+  barChart($("#drainChart"), b.drains.map((d) => [d.to, d.pct_lost, new Date(d.to * 1000).toLocaleDateString([], { day: "numeric", month: "short" }),
+    `${d.hours} h parked (${d.pct_per_day.toFixed(1)} %/day), Sentry ${d.sentry}, ending ${dtFmt(d.to)}`, "s-" + d.sentry]), { fmt: (v) => v.toFixed(1) + "% of full", minH: 2 });
   barChart($("#awakeChart"), b.awake_by_day.map((d) => [d[0], d[1], d[0].slice(5), d[0]]), { fmt: (v) => v + "% awake", yMin1: 100 });
 }
 $$("[data-days]").forEach((btn) => btn.addEventListener("click", () => {

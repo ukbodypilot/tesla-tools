@@ -4,6 +4,9 @@ All notable changes to tesla-tools. The version is the git tag.
 
 ## [Unreleased]
 
+- **Parked-drain chart shows % of a full battery lost over each stretch**, not a per-day rate:
+  parked overnight from 10% to 5% shows 5%. A 14 h night that lost 4.9% used to show 8.5 (%/day).
+  The per-day rate is still in each bar's tooltip and in the "typical loss" tiles.
 - **Short drives are caught.** Measured over 12 days, only 11% of the miles driven were seen
   while driving; the rest were odometer jumps. Two rules caused it, both changed:
   - The car was only read after 30 minutes unbroken online, so most local drives were over

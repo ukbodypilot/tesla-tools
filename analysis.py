@@ -155,7 +155,8 @@ def drain_stretches(rs: list[dict], states: list) -> list[dict]:
             continue
         lost = max(0.0, a["battery_range"] - b["battery_range"])
         out.append({"from": a["ts"], "to": b["ts"], "hours": round(hours, 1), "sentry": sentry,
-                    "miles_lost": round(lost, 1), "pct_per_day": round(lost / full * 100 / hours * 24, 2)})
+                    "miles_lost": round(lost, 1), "pct_lost": round(lost / full * 100, 1),
+                    "pct_per_day": round(lost / full * 100 / hours * 24, 2)})
     return out
 
 
