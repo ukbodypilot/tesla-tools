@@ -4,6 +4,10 @@ All notable changes to tesla-tools. The version is the git tag.
 
 ## [Unreleased]
 
+- **Sentry auto-off works any time at Home**, not just 21:00-06:00: one command per time the car
+  parks there (a parking starts after the last reading that saw it driving, so it survives a
+  restart). Seen on again during the same parking: one email, no second command. The hour setting
+  is gone. With the switch off, still one email a day.
 - **Battery shown as range** (Settings > Display > "Battery shown as", like the car's miles
   display). Range mode puts range first on the Dashboard, shows trips and charging sessions in
   miles/km, plots range instead of %, and the parked-drain chart and tiles show range lost

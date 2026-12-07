@@ -80,8 +80,7 @@ NEARBY_EVERY = 3600          # nearby Superchargers: at most hourly, and only wh
 
 LOW_BATTERY_PCT = 20
 LOW_BATTERY_HOUR = 21        # local hour after which an unplugged low battery is emailed
-SENTRY_HOME_HOUR = 21        # local hour after which Sentry on at Home is emailed / turned off (until 06:00)
-SENTRY_AUTO_OFF = True       # turn Sentry off (one command, once a night) when a reading finds it on at Home
+SENTRY_AUTO_OFF = True       # turn Sentry off (one command per parking at Home) when a reading finds it on there
 SENTRY_HOME_METRES = 500     # "at Home" = this close to the Home place (Tesla's own Home radius is ~500 m)
 TYRE_LOW_BAR = 2.7           # ~39 psi (Model X placard is 42 psi / 2.9 bar)
 TYRE_SPREAD_BAR = 0.35       # one tyre this far below the highest
@@ -110,13 +109,11 @@ SETTINGS = {
                        "Tesla gives a $10 monthly credit, so anything under $10 is a $0 bill."),
     "LOW_BATTERY_PCT": ("num", 5, 50, 1, "Low battery alert below (%)", "Alerts", ""),
     "LOW_BATTERY_HOUR": ("num", 0, 23, 1, "...checked after this hour (0-23)", "Alerts", ""),
-    "SENTRY_HOME_HOUR": ("num", 0, 23, 1, "Sentry on at Home: act after this hour (0-23)", "Sentry at home",
-                         "From this hour until 06:00, a reading that shows Sentry on within 500 m of the place "
-                         "called Home is emailed (once a night) and, if the switch below is on, turned off. "
-                         "Sentry keeps the car awake: ~8% a day."),
-    "SENTRY_AUTO_OFF": ("bool", None, None, None, "Turn Sentry off automatically", "Sentry at home",
-                        "One command (~0.1¢), at most once a night, only when the car is already awake: it is "
-                        "never woken for this. If someone turns Sentry back on later that night it is left on."),
+    "SENTRY_AUTO_OFF": ("bool", None, None, None, "Turn Sentry off automatically at Home", "Sentry at home",
+                        "Any time a reading shows Sentry on within 500 m of the place called Home: one command "
+                        "(~0.1¢) per time the car parks there, and an email. Never wakes the car (Sentry keeps it "
+                        "awake anyway). If someone turns Sentry back on while it is still parked, it is left on. "
+                        "Switched off: you still get one email a day."),
     "TYRE_LOW_BAR": ("num", 2.0, 3.2, 1, "Tyre alert below (bar)", "Alerts", "2.7 bar = 39 psi"),
     "TYRE_SPREAD_BAR": ("num", 0.1, 1.0, 1, "...or this far below the highest tyre (bar)", "Alerts", ""),
     "ALERT_ON": ("flags", None, None, None, "Email alerts", "Alerts", ""),
@@ -648,13 +645,11 @@ class Poller:
         self.check_sentry_home(f)
 
     def check_sentry_home(self, f: dict):
-        """Sentry on, parked at Home, in the evening: turn it off (one command, once a night, if
+        """Sentry on, parked at Home, any time: turn it off (one command per parking, if
         SENTRY_AUTO_OFF) and email what happened. Uses the reading just taken (a Sentry-on car is
-        re-read every SENTRY_REREAD); never wakes the car. A second sighting the same night (someone
-        turned it back on) gets one more email but no second command."""
-        now = dt.datetime.now()
-        if not (f["sentry_mode"] and self.mode == "parked" and f["latitude"] is not None
-                and (now.hour >= SENTRY_HOME_HOUR or now.hour < 6)):
+        re-read every SENTRY_REREAD); never wakes the car. Seen on again during the same parking
+        (someone turned it back on, or the command didn't take): one email, no second command."""
+        if not (f["sentry_mode"] and self.mode == "parked" and f["latitude"] is not None):
             return
         home = [p for p in charging._places() if p[0].lower() == CONF.get("home_place", "Home").lower()]
         if not home:
@@ -662,29 +657,34 @@ class Poller:
         d = charging._metres(f["latitude"], f["longitude"], home[0][1], home[0][2])
         if d > SENTRY_HOME_METRES:
             return
-        night = (now - dt.timedelta(hours=12)).date().isoformat()   # 21:00 and 02:00 are the same night
+        # this parking began after the last reading that saw the car driving (kept in the DB: survives restarts)
+        parked = self.db.execute("SELECT COALESCE(MAX(ts), 0) FROM reads WHERE mode='driving'").fetchone()[0]
+        park = f"park-{int(parked)}"
         where = (f"Reading at {time.strftime('%H:%M')}: parked {d:.0f} m from Home with Sentry on, "
                  f"battery {f['battery_level']:.0f}%. Sentry keeps the car awake (about 8% a day).")
-        if not self.mail.recent("sentry_home", night, 20 * 3600):
-            if SENTRY_AUTO_OFF:
-                code, res = self.api.sentry_off()
-                ok = code == 200 and res == "ok"
-                self.event("command", f"Sentry on at Home: sent Sentry off (HTTP {code}, {res})")
-                M.inc("tesla_commands_total", command="sentry_off", result="ok" if ok else "fail")
-                if ok:
-                    self.confirm_read_at = time.time() + 90
-                what = ("Turned it off (the car accepted the command); checking with a reading in 90 s."
-                        if ok else f"Tried to turn it off but the command failed (HTTP {code}, {res}). "
-                                   "Turn it off in the Tesla app if it isn't wanted tonight.")
-            else:
-                what = "Automatic turn-off is switched off in Settings. Turn it off in the Tesla app if it isn't wanted."
-            self.mail.send("sentry_home", night, "Sentry Mode was ON at home", f"{where}\n{what}\n{maps(f)}")
-        elif (not self.mail.recent("sentry_home", night + "-again", 20 * 3600)
+        if not SENTRY_AUTO_OFF:
+            if not self.mail.recent("sentry_home", today(), 20 * 3600):
+                self.mail.send("sentry_home", today(), "Sentry Mode is ON at home",
+                               f"{where}\nAutomatic turn-off is switched off in Settings. Turn it off in the "
+                               f"Tesla app if it isn't wanted.\n{maps(f)}")
+            return
+        if not self.mail.recent("sentry_home", park, 30 * 86400):
+            code, res = self.api.sentry_off()
+            ok = code == 200 and res == "ok"
+            self.event("command", f"Sentry on at Home: sent Sentry off (HTTP {code}, {res})")
+            M.inc("tesla_commands_total", command="sentry_off", result="ok" if ok else "fail")
+            if ok:
+                self.confirm_read_at = time.time() + 90
+            what = ("Turned it off (the car accepted the command); checking with a reading in 90 s."
+                    if ok else f"Tried to turn it off but the command failed (HTTP {code}, {res}). "
+                               "Turn it off in the Tesla app if it isn't wanted.")
+            self.mail.send("sentry_home", park, "Sentry Mode was ON at home", f"{where}\n{what}\n{maps(f)}")
+        elif (not self.mail.recent("sentry_home", park + "-again", 30 * 86400)
               and self.db.execute("SELECT 1 FROM events WHERE kind='command' AND ts>?",
                                   (int(time.time() - 600),)).fetchone() is None):
-            self.mail.send("sentry_home", night + "-again", "Sentry Mode is still / again ON at home",
-                           f"{where}\nIt was already handled once tonight, so no second command: either "
-                           f"someone turned it back on, or the turn-off didn't take.\n{maps(f)}")
+            self.mail.send("sentry_home", park + "-again", "Sentry Mode is still / again ON at home",
+                           f"{where}\nIt was already turned off once since the car parked, so no second "
+                           f"command: either someone turned it back on, or the turn-off didn't take.\n{maps(f)}")
 
     # alerts from what we already know (no car call) ----------------------
     def check_evening_battery(self):
