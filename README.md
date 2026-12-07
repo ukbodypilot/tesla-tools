@@ -25,15 +25,19 @@ something needs attention.
   totals per month, year and site. It also compares each session with the same energy charged at
   home on your electricity rate, including charging losses.
 - **Battery.** Battery level over time, estimated range at 100% (a slow downward drift is battery
-  wear), battery lost per day while parked, and how much of each day the car was awake.
+  wear), battery lost over each parked stretch, and how much of each day the car was awake. Shown
+  as percent or as range (miles/km), like the car's own battery display setting.
 - **Alerts & Service.** The car's own alerts ("Autosteer unavailable", "Service is required", with
   Tesla's internal code), kept permanently: Tesla only holds the last dozen. Every service visit
   with the work done, who paid (you, warranty, goodwill) and the total, plus the installed and
   waiting software, the release notes, and who the car is shared with.
 - **Activity.** Readings, wakes, button presses, alerts and settings changes in one feed.
+- **Sentry off at home.** Optional (off by default): when a reading finds the car parked at home with Sentry on, it
+  turns Sentry off (one command each time the car parks there, never waking the car) and emails
+  you. Sentry keeps a car awake, which costs about 8% of the battery a day.
 - **Email alerts.** Parked and unlocked, a low or uneven tyre, low battery and unplugged in the
-  evening, Sentry left on at home at night (and turned off, if enabled), a new car fault or "service required" alert, the monthly budget reached, or the poller
-  failing for an hour.
+  evening, Sentry on at home, a new car fault or "service required" alert, the monthly budget
+  reached, or the poller failing for an hour.
 - **Prometheus metrics** at `/metrics`, plus an example Grafana dashboard in `grafana/`.
 
 | | |
@@ -92,8 +96,9 @@ Setting a small billing limit there as well is a good backstop.
 1. **Create a developer app** at developer.tesla.com. Use:
    - Allowed Origin URL: `https://<you>.github.io` (or your domain)
    - Allowed Redirect URI: `http://localhost:8080/callback`
-   - Scopes: vehicle information, location, commands and charging management. The app only reads
-     data and, at most once a day, wakes the car; it sends no other commands.
+   - Scopes: vehicle information, location, commands and charging management. The app reads data, wakes the car
+     at most once a day, and (if "Turn Sentry off automatically at Home" is on) turns Sentry off; it
+     sends no other commands.
 
    Add a payment method and a small billing limit, or Tesla disables the app.
 
@@ -145,7 +150,9 @@ Setting a small billing limit there as well is a good backstop.
 - Behind a reverse proxy, pass the visitor's address in `X-Forwarded-For` from `127.0.0.1`; it is
   only trusted from there. Requests that change anything need an `X-Requested-With: tesla`
   header, which other sites can't send.
-- It never sends a car command except wake-up.
+- The only car commands it sends are wake-up and, if that setting is on, Sentry off at home.
+  Pre-2021 Model S/X take these unsigned; newer cars need Tesla's signed Vehicle Command protocol,
+  which this app doesn't implement, so on those the Sentry command will fail (and say so in the email).
 
 ## Try it without a car
 

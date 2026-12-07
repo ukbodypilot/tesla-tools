@@ -80,7 +80,7 @@ NEARBY_EVERY = 3600          # nearby Superchargers: at most hourly, and only wh
 
 LOW_BATTERY_PCT = 20
 LOW_BATTERY_HOUR = 21        # local hour after which an unplugged low battery is emailed
-SENTRY_AUTO_OFF = True       # turn Sentry off (one command per parking at Home) when a reading finds it on there
+SENTRY_AUTO_OFF = False      # turn Sentry off (one command per parking at Home) when a reading finds it on there
 SENTRY_HOME_METRES = 500     # "at Home" = this close to the Home place (Tesla's own Home radius is ~500 m)
 TYRE_LOW_BAR = 2.7           # ~39 psi (Model X placard is 42 psi / 2.9 bar)
 TYRE_SPREAD_BAR = 0.35       # one tyre this far below the highest

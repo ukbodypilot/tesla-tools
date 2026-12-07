@@ -4,28 +4,25 @@ All notable changes to tesla-tools. The version is the git tag.
 
 ## [Unreleased]
 
-- **Sentry auto-off works any time at Home**, not just 21:00-06:00: one command per time the car
-  parks there (a parking starts after the last reading that saw it driving, so it survives a
-  restart). Seen on again during the same parking: one email, no second command. The hour setting
-  is gone. With the switch off, still one email a day.
-- **Battery shown as range** (Settings > Display > "Battery shown as", like the car's miles
-  display). Range mode puts range first on the Dashboard, shows trips and charging sessions in
-  miles/km, plots range instead of %, and the parked-drain chart and tiles show range lost
-  (miles/km, per stretch and per day). Trip and charging % convert with the car's median range at
-  100% (new `range_at_100` in /api/status). Default stays percent.
-- **Sentry turned off automatically at Home at night** (Settings > Sentry at home, on by default).
-  When a reading from 21:00 to 06:00 finds the car parked within 500 m of Home with Sentry on, the
-  poller sends `set_sentry_mode` off: one command (~0.1¢), at most once a night, never waking the car,
-  then reads again 90 s later to check. If it is on again later that night, it emails but sends no
-  second command. Also an action `sentry_off` (POST /api/action). The first and only car command
-  this app sends; works unsigned on a 2019 Model X (verified 2026-12-07: HTTP 200, Sentry on → off).
-- **Email when Sentry is on at Home at night.** Once a night, from 21:00 (Settings > Alerts) until
-  06:00, when a reading shows the car parked with Sentry on within 500 m of the place called Home
-  (`home_place` in config.toml, from `places_db`). Uses the reading the poller already takes (a
-  Sentry-on car is re-read every 20 min); never wakes or commands the car. Needs `places_db`.
-- **Parked-drain chart shows % of a full battery lost over each stretch**, not a per-day rate:
-  parked overnight from 10% to 5% shows 5%. A 14 h night that lost 4.9% used to show 8.5 (%/day).
-  The per-day rate is still in each bar's tooltip and in the "typical loss" tiles.
+## [1.3.0] -- 2026-12-07
+
+- **Sentry turned off automatically at Home** (Settings > Sentry at home, off by default). When a
+  reading finds the car parked within 500 m of the place called Home with Sentry on, the poller sends
+  `set_sentry_mode` off: one command (~0.1¢) per time the car parks there, never waking the car, then
+  reads again 90 s later to check, and emails what it did. If Sentry is on again during the same
+  parking (someone turned it back on), it emails but sends no second command. A parking starts after
+  the last reading that saw the car driving, so a restart doesn't repeat the command. With the switch
+  off it only emails, once a day. Home comes from `places_db` (`home_place` in config.toml, default
+  "Home"). Also an action `sentry_off` (POST /api/action). Besides wake-up, this is the only command
+  the app sends; verified unsigned on a 2019 Model X. Newer cars need signed commands, not supported.
+- **Battery shown as range** (Settings > Display > "Battery shown as", like the car's own setting).
+  Range mode puts range first on the Dashboard, shows trips and charging sessions in miles/km, plots
+  range instead of %, and the parked-drain chart and tiles show range lost. Trip and charging % are
+  converted with the car's median range at 100% (new `range_at_100` in /api/status). Default stays
+  percent.
+- **Parked-drain chart shows how much was lost over each stretch**, not a per-day rate: parked
+  overnight from 10% to 5% shows 5% (or the miles, in range mode). A 14 h night that lost 4.9% used
+  to show 8.5 (%/day). The per-day rate is still in each bar's tooltip and in the "typical loss" tiles.
 - **Short drives are caught.** Measured over 12 days, only 11% of the miles driven were seen
   while driving; the rest were odometer jumps. Two rules caused it, both changed:
   - The car was only read after 30 minutes unbroken online, so most local drives were over
