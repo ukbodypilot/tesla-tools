@@ -75,12 +75,13 @@ WOKE_REREADS = 2             # a car first seen awake and parked: read again at 
 # Tesla gives each developer account a $10/month credit: stay under it and the bill is $0.
 MONTHLY_BUDGET = 8.00        # estimated $ per calendar month; polling stops when reached
 PRICE = {"vehicle": 0.0,     # the state check: absent from Tesla's usage page (compared 2026-12)
-          "vehicle_data": 1 / 500, "extras": 1 / 500, "charging_history": 1 / 500, "wake_up": 1 / 50}
+          "vehicle_data": 1 / 500, "command": 1 / 1000, "extras": 1 / 500, "charging_history": 1 / 500, "wake_up": 1 / 50}
 NEARBY_EVERY = 3600          # nearby Superchargers: at most hourly, and only when a read shows the car awake  # $ per call, Tesla's list prices
 
 LOW_BATTERY_PCT = 20
 LOW_BATTERY_HOUR = 21        # local hour after which an unplugged low battery is emailed
-SENTRY_HOME_HOUR = 21        # local hour after which Sentry on at Home is emailed (until 06:00)
+SENTRY_HOME_HOUR = 21        # local hour after which Sentry on at Home is emailed / turned off (until 06:00)
+SENTRY_AUTO_OFF = True       # turn Sentry off (one command, once a night) when a reading finds it on at Home
 SENTRY_HOME_METRES = 500     # "at Home" = this close to the Home place (Tesla's own Home radius is ~500 m)
 TYRE_LOW_BAR = 2.7           # ~39 psi (Model X placard is 42 psi / 2.9 bar)
 TYRE_SPREAD_BAR = 0.35       # one tyre this far below the highest
@@ -109,9 +110,13 @@ SETTINGS = {
                        "Tesla gives a $10 monthly credit, so anything under $10 is a $0 bill."),
     "LOW_BATTERY_PCT": ("num", 5, 50, 1, "Low battery alert below (%)", "Alerts", ""),
     "LOW_BATTERY_HOUR": ("num", 0, 23, 1, "...checked after this hour (0-23)", "Alerts", ""),
-    "SENTRY_HOME_HOUR": ("num", 0, 23, 1, "Sentry on at Home alert after this hour (0-23)", "Alerts",
-                         "Emailed once a night, from this hour until 06:00, when a reading shows Sentry on "
-                         "within 500 m of the place called Home. Sentry keeps the car awake: ~8% a day."),
+    "SENTRY_HOME_HOUR": ("num", 0, 23, 1, "Sentry on at Home: act after this hour (0-23)", "Sentry at home",
+                         "From this hour until 06:00, a reading that shows Sentry on within 500 m of the place "
+                         "called Home is emailed (once a night) and, if the switch below is on, turned off. "
+                         "Sentry keeps the car awake: ~8% a day."),
+    "SENTRY_AUTO_OFF": ("bool", None, None, None, "Turn Sentry off automatically", "Sentry at home",
+                        "One command (~0.1¢), at most once a night, only when the car is already awake: it is "
+                        "never woken for this. If someone turns Sentry back on later that night it is left on."),
     "TYRE_LOW_BAR": ("num", 2.0, 3.2, 1, "Tyre alert below (bar)", "Alerts", "2.7 bar = 39 psi"),
     "TYRE_SPREAD_BAR": ("num", 0.1, 1.0, 1, "...or this far below the highest tyre (bar)", "Alerts", ""),
     "ALERT_ON": ("flags", None, None, None, "Email alerts", "Alerts", ""),
@@ -260,6 +265,8 @@ def apply_settings(values: dict) -> dict:
             if not lo * scale <= v <= hi * scale:
                 raise ValueError(f"{SETTINGS[k][4]}: must be {lo}-{hi}")
             clean[k] = v
+        elif kind == "bool":
+            clean[k] = bool(v)
         elif kind == "flags":
             clean[k] = {a: bool(v.get(a, ALERT_ON.get(a))) for a in ALERT_ON}
         elif kind == "units":
@@ -371,16 +378,17 @@ class Tesla:
         M.set("tesla_daily_allowance_dollars", round(self.daily_allowance(), 4))
 
     # calls ---------------------------------------------------------
-    def get(self, path: str, endpoint: str, _retry=True, method="GET") -> tuple[int, dict | None]:
-        return self.request(f"/api/1/vehicles/{VIN}{path}", endpoint, _retry, method)
+    def get(self, path: str, endpoint: str, _retry=True, method="GET", body=None) -> tuple[int, dict | None]:
+        return self.request(f"/api/1/vehicles/{VIN}{path}", endpoint, _retry, method, body)
 
-    def request(self, full_path: str, endpoint: str, _retry=True, method="GET") -> tuple[int, dict | None]:
+    def request(self, full_path: str, endpoint: str, _retry=True, method="GET",
+                body=None) -> tuple[int, dict | None]:
         if not self.can_afford(endpoint):
             return -1, None
         self.refresh_if_needed()
         # Tesla answers 406 (and bills it) to a request without Content-Type: application/json; POST bodies are JSON
         req = urllib.request.Request(f"{API}{full_path}", method=method,
-                                     data=b"{}" if method == "POST" else None,
+                                     data=json.dumps(body or {}).encode() if method == "POST" else None,
                                      headers={"Authorization": f"Bearer {self._tokens()['access_token']}",
                                               "Content-Type": "application/json"})
         try:
@@ -393,13 +401,20 @@ class Tesla:
         M.inc("tesla_api_requests_total", endpoint=endpoint, code=str(code))
         if code == 401 and _retry:
             self.refresh_if_needed(force=True)
-            return self.request(full_path, endpoint, _retry=False, method=method)
+            return self.request(full_path, endpoint, _retry=False, method=method, body=body)
         return code, body
 
     def wake(self) -> int:
         """The only call that wakes the car: the stale-data rule, or the page's Wake & read button."""
         code, _ = self.get("/wake_up", "wake_up", method="POST")
         return code
+
+    def sentry_off(self) -> tuple[int, str]:
+        """The ONE car command this app sends: Sentry off. Pre-2021 Model S/X take it unsigned.
+        Returns (HTTP code, Tesla's result/reason)."""
+        code, body = self.get("/command/set_sentry_mode", "command", method="POST", body={"on": False})
+        r = (body or {}).get("response") or {}
+        return code, ("ok" if r.get("result") else str(r.get("reason") or "no response"))
 
     def state(self) -> str | None:
         code, body = self.get("", "vehicle")
@@ -512,6 +527,7 @@ class Poller:
         self.unlock_confirm_at = 0.0   # >0: an unlocked reading waits for this re-read before any alert
         self.waking_since = 0.0
         self.followup_at = 0.0         # >0: one more read due after the daily one
+        self.confirm_read_at = 0.0     # >0: read once at this time to see a command took effect
         self.actions: queue.Queue = queue.Queue()   # from the web app: "read" | "wake_read"
         self.kick = threading.Event()
         self.next_poll_at = 0.0
@@ -632,8 +648,10 @@ class Poller:
         self.check_sentry_home(f)
 
     def check_sentry_home(self, f: dict):
-        """Sentry on, parked at Home, in the evening: once a night. Uses the reading just taken
-        (a Sentry-on car is re-read every SENTRY_REREAD), never wakes or commands the car."""
+        """Sentry on, parked at Home, in the evening: turn it off (one command, once a night, if
+        SENTRY_AUTO_OFF) and email what happened. Uses the reading just taken (a Sentry-on car is
+        re-read every SENTRY_REREAD); never wakes the car. A second sighting the same night (someone
+        turned it back on) gets one more email but no second command."""
         now = dt.datetime.now()
         if not (f["sentry_mode"] and self.mode == "parked" and f["latitude"] is not None
                 and (now.hour >= SENTRY_HOME_HOUR or now.hour < 6)):
@@ -645,12 +663,28 @@ class Poller:
         if d > SENTRY_HOME_METRES:
             return
         night = (now - dt.timedelta(hours=12)).date().isoformat()   # 21:00 and 02:00 are the same night
-        if self.mail.recent("sentry_home", night, 20 * 3600):
-            return
-        self.mail.send("sentry_home", night, "Sentry Mode is ON at home",
-                       f"Reading at {time.strftime('%H:%M')}: parked {d:.0f} m from Home with Sentry on, "
-                       f"battery {f['battery_level']:.0f}%. Sentry keeps the car awake (about 8% a day).\n"
-                       f"Turn it off in the Tesla app if it isn't wanted tonight.\n{maps(f)}")
+        where = (f"Reading at {time.strftime('%H:%M')}: parked {d:.0f} m from Home with Sentry on, "
+                 f"battery {f['battery_level']:.0f}%. Sentry keeps the car awake (about 8% a day).")
+        if not self.mail.recent("sentry_home", night, 20 * 3600):
+            if SENTRY_AUTO_OFF:
+                code, res = self.api.sentry_off()
+                ok = code == 200 and res == "ok"
+                self.event("command", f"Sentry on at Home: sent Sentry off (HTTP {code}, {res})")
+                M.inc("tesla_commands_total", command="sentry_off", result="ok" if ok else "fail")
+                if ok:
+                    self.confirm_read_at = time.time() + 90
+                what = ("Turned it off (the car accepted the command); checking with a reading in 90 s."
+                        if ok else f"Tried to turn it off but the command failed (HTTP {code}, {res}). "
+                                   "Turn it off in the Tesla app if it isn't wanted tonight.")
+            else:
+                what = "Automatic turn-off is switched off in Settings. Turn it off in the Tesla app if it isn't wanted."
+            self.mail.send("sentry_home", night, "Sentry Mode was ON at home", f"{where}\n{what}\n{maps(f)}")
+        elif (not self.mail.recent("sentry_home", night + "-again", 20 * 3600)
+              and self.db.execute("SELECT 1 FROM events WHERE kind='command' AND ts>?",
+                                  (int(time.time() - 600),)).fetchone() is None):
+            self.mail.send("sentry_home", night + "-again", "Sentry Mode is still / again ON at home",
+                           f"{where}\nIt was already handled once tonight, so no second command: either "
+                           f"someone turned it back on, or the turn-off didn't take.\n{maps(f)}")
 
     # alerts from what we already know (no car call) ----------------------
     def check_evening_battery(self):
@@ -834,7 +868,10 @@ class Poller:
             sentry = bool(self.last and self.last.get("sentry_mode"))
             due = not self.read_this_wake or \
                 time.time() - self.last_read_ts >= (SENTRY_REREAD - 60 if sentry else PARKED_REREAD)
-            confirm = self.unlock_confirm_at and time.time() >= self.unlock_confirm_at
+            confirm = ((self.unlock_confirm_at and time.time() >= self.unlock_confirm_at)
+                       or (self.confirm_read_at and time.time() >= self.confirm_read_at))
+            if self.confirm_read_at and time.time() >= self.confirm_read_at:
+                self.confirm_read_at = 0.0
             # someone was still in it at the last read: don't sit out PARKED_REREAD, they may drive off
             occupied = (self.mode == "parked" and bool(self.last and self.last["is_user_present"])
                         and self.occupied_rereads < OCCUPIED_REREADS
@@ -872,6 +909,18 @@ class Poller:
         if action == "sc_sync":
             self.maybe_sync_supercharging(force=True)
             return None
+        if action == "sentry_off":
+            st = self.api.state()
+            if st != "online":
+                self.event("manual", f"Sentry off: car is {st or 'unreachable'}, not sent (not woken; "
+                                     "an asleep car has Sentry off anyway)")
+                return None
+            code, res = self.api.sentry_off()
+            self.event("manual", f"Sentry off: sent set_sentry_mode off (HTTP {code}, {res})")
+            M.inc("tesla_commands_total", command="sentry_off", result="ok" if code == 200 and res == "ok" else "fail")
+            self.online_since = self.online_since or time.time()
+            self.confirm_read_at = time.time() + 60
+            return 60
         if action == "wake_read":
             code = self.api.wake()
             self.event("manual", f"Wake & read: sent wake_up (HTTP {code})")
@@ -890,6 +939,8 @@ class Poller:
                 wait = min(self.step(), max(1.0, self.until_daily()))
                 if self.unlock_confirm_at:          # an unlocked reading is waiting for its re-read
                     wait = min(wait, max(30.0, self.unlock_confirm_at - time.time()))
+                if self.confirm_read_at:            # a command is waiting for its check
+                    wait = min(wait, max(30.0, self.confirm_read_at - time.time()))
                 failing_since = None
             except Exception as e:  # noqa: BLE001 - keep running; email if it stays broken
                 log.exception("poll failed")

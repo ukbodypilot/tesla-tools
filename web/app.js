@@ -561,7 +561,7 @@ $$("[data-days]").forEach((btn) => btn.addEventListener("click", () => {
 }));
 
 // ---------- activity
-const KINDS = { all: "Everything", read: "Readings", wake: "Wakes", manual: "Buttons", alert: "Alerts", mode: "Awake / asleep", service: "Service", supercharging: "Supercharging", settings: "Settings" };
+const KINDS = { all: "Everything", read: "Readings", wake: "Wakes", manual: "Buttons", command: "Commands", alert: "Alerts", mode: "Awake / asleep", service: "Service", supercharging: "Supercharging", settings: "Settings" };
 async function loadActivity() {
   const ev = await api("api/activity?days=14");
   $("#actFilters").innerHTML = Object.entries(KINDS).map(([k, v]) => `<button class="chip ${S.actKind === k ? "on" : ""}" data-k="${k}">${v}</button>`).join("");
@@ -584,6 +584,9 @@ async function loadSettings() {
     for (const s of items) {
       if (s.kind === "num") {
         html += `<div class="field"><label for="s-${s.key}">${esc(s.label)}</label><input type="number" id="s-${s.key}" data-key="${s.key}" min="${s.min}" max="${s.max}" step="any" value="${s.value}">
+          ${s.help ? `<div class="help">${esc(s.help)}</div>` : ""}</div>`;
+      } else if (s.kind === "bool") {
+        html += `<div class="field"><label><input type="checkbox" data-bool="${s.key}" ${s.value ? "checked" : ""}> ${esc(s.label)}</label>
           ${s.help ? `<div class="help">${esc(s.help)}</div>` : ""}</div>`;
       } else if (s.kind === "flags") {
         const names = { unlocked: "Parked & unlocked", tyre: "Low tyre", battery: "Low battery at night", sentry_home: "Sentry on at home at night", car_alert: "Car faults / service required", budget: "Budget reached", broken: "Poller broken" };
@@ -618,6 +621,7 @@ async function loadSettings() {
 $("#btnSave").addEventListener("click", async () => {
   const values = {};
   $$("#setGrid input[data-key]").forEach((i) => (values[i.dataset.key] = i.value));
+  $$("#setGrid input[data-bool]").forEach((i) => (values[i.dataset.bool] = i.checked));
   const flags = {}; $$("#setGrid input[data-flag]").forEach((i) => (flags[i.dataset.flag] = i.checked)); values.ALERT_ON = flags;
   const units = {}; $$("#setGrid select[data-unit]").forEach((s) => (units[s.dataset.unit] = s.value)); values.UNITS = units;
   try { await api("api/settings", { method: "POST", body: { values } }); S.status = null; toast("Saved. Takes effect on the next check."); loadSettings(); }

@@ -340,7 +340,7 @@ def handle(h, method: str):
             return _json(h, {"ok": True}, extra={"Set-Cookie": f"{COOKIE}=; Max-Age=0; Path=/"})
         if path == "/api/action" and method == "POST":
             action = body.get("action")
-            if action not in ("read", "wake_read", "sc_sync", "extras_sync"):
+            if action not in ("read", "wake_read", "sc_sync", "extras_sync", "sentry_off"):
                 return _json(h, {"error": "unknown action"}, 400)
             poller.actions.put(action)
             poller.kick.set()

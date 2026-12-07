@@ -4,6 +4,12 @@ All notable changes to tesla-tools. The version is the git tag.
 
 ## [Unreleased]
 
+- **Sentry turned off automatically at Home at night** (Settings > Sentry at home, on by default).
+  When a reading from 21:00 to 06:00 finds the car parked within 500 m of Home with Sentry on, the
+  poller sends `set_sentry_mode` off: one command (~0.1¢), at most once a night, never waking the car,
+  then reads again 90 s later to check. If it is on again later that night, it emails but sends no
+  second command. Also an action `sentry_off` (POST /api/action). The first and only car command
+  this app sends; works unsigned on a 2019 Model X (verified 2026-12-07: HTTP 200, Sentry on → off).
 - **Email when Sentry is on at Home at night.** Once a night, from 21:00 (Settings > Alerts) until
   06:00, when a reading shows the car parked with Sentry on within 500 m of the place called Home
   (`home_place` in config.toml, from `places_db`). Uses the reading the poller already takes (a
