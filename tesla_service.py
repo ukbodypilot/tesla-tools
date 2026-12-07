@@ -5,10 +5,12 @@ Sleep-safe by design:
   * Wakes the car ONLY once a day at DAILY_WAKE_AT (default 07:00, -1 = never): one wake_up, one
     read, one more look FOLLOWUP_AFTER later if it is still online, then silence.
   * The routine check is GET /vehicles/{vin}, answered by Tesla's servers, not the car.
-  * The car itself (vehicle_data) is only read once it has stayed online for
-    ONLINE_BEFORE_READ, i.e. it is staying awake on its own (driving / charging / Sentry), never during a
-    brief self-wake. Parked-and-awake is re-read at most every PARKED_REREAD
-    (sooner, a few times, if someone was still in the car: they may be about to drive off).
+  * The car itself (vehicle_data) is only read when it is already online: once at the first state
+    check that sees it awake (so short drives are caught), then every DRIVING_EVERY while it drives.
+    A car first seen parked is read again at the next WOKE_REREADS checks (it often wakes as
+    someone walks up). Parked-and-awake is re-read every SENTRY_REREAD if Sentry was on (Sentry keeps it awake anyway,
+    and a drive could start at any moment), otherwise at most every PARKED_REREAD (sooner, a few
+    times, if someone was still in the car: they may be about to drive off).
   * A spend guard (MONTHLY_BUDGET, paced per day) keeps usage under Tesla's $10/month
     personal credit, so the bill is $0. Failed wakes are never retried early.
 """
@@ -50,10 +52,11 @@ VIN = CONF["vin"]                          # blank: resolved from the account at
 METRICS_ADDR = CONF["listen_addr"]         # web page + /metrics
 GRAFANA_URL = CONF["grafana_url"]
 
-STATE_EVERY = 10 * 60        # cloud-only "asleep or online?" check. Tesla does not bill it
+STATE_EVERY = 5 * 60         # cloud-only "asleep or online?" check. Tesla does not bill it
 DRIVING_EVERY = 2 * 60       # car reads while in gear
 CHARGING_EVERY = 10 * 60     # car reads while charging
-PARKED_REREAD = 3 * 3600     # parked but staying awake anyway (e.g. Sentry)
+PARKED_REREAD = 3 * 3600     # parked but staying awake anyway, Sentry off
+SENTRY_REREAD = 20 * 60      # parked with Sentry on at the last read: awake regardless, so drives start unseen
 OCCUPIED_REREADS = 3         # parked with someone in it: read again at this many of the next state checks.
                              # Capped because Tesla's occupied flag can stay on for hours
 UNLOCK_CONFIRM = 3 * 60      # parked+unlocked+empty: re-read this much later before alerting. The read
@@ -62,10 +65,13 @@ DAILY_WAKE_AT = 7 * 3600     # local time of day, in seconds after midnight, to 
 DAILY_WAKE_WINDOW = 30 * 60  # poller not running at that time: do it this late at most, else skip the day
 FOLLOWUP_AFTER = 40 * 60     # one more read this long after the daily one, if still online: the car it
                              # woke may be driven off before it sleeps, which PARKED_REREAD would miss
-STALE_READ_AFTER = 24 * 3600 # an online car with a reading this old is read without the 30 min wait
+STALE_READ_AFTER = 24 * 3600 # an online car with a reading this old is read at once
 WAKE_WAIT = 10 * 60          # give a woken car this long to come online, then give up
-ONLINE_BEFORE_READ = 30 * 60 # online this long, unbroken, before we touch the car (so a brief self-wake is left alone)
+ONLINE_BEFORE_READ = 0       # online this long, unbroken, before the first read. Was 30 min (leave brief
+                             # self-wakes alone), which missed nearly every drive under ~30 min
 OCCUPIED_EVERY = 30 * 60     # spacing of the OCCUPIED_REREADS
+WOKE_REREADS = 2             # a car first seen awake and parked: read again at this many of the next state
+                             # checks. It often wakes as someone walks up, and drives off minutes later
 # Tesla gives each developer account a $10/month credit: stay under it and the bill is $0.
 MONTHLY_BUDGET = 8.00        # estimated $ per calendar month; polling stops when reached
 PRICE = {"vehicle": 0.0,     # the state check: absent from Tesla's usage page (compared 2026-12)
@@ -86,11 +92,14 @@ UNITS = {"distance": "mi", "pressure": "psi", "temp": "F"}
 # Stored in the settings table and applied by overwriting these module globals (all are read at
 # call time, so a change takes effect on the next loop).
 SETTINGS = {
-    "STATE_EVERY": ("num", 10, 120, 60, "Asleep/awake check every (min)", "Polling",
+    "STATE_EVERY": ("num", 2, 120, 60, "Asleep/awake check every (min)", "Polling",
                     "Free, cloud-only check that never touches the car."),
     "DRIVING_EVERY": ("num", 1, 15, 60, "While driving, read every (min)", "Polling", ""),
     "CHARGING_EVERY": ("num", 5, 60, 60, "While charging, read every (min)", "Polling", ""),
     "PARKED_REREAD": ("num", 1, 24, 3600, "Parked but awake, re-read every (h)", "Polling", ""),
+    "SENTRY_REREAD": ("num", 5, 180, 60, "Parked with Sentry on, re-read every (min)", "Polling",
+                      "Sentry keeps the car awake, so these reads cost a little but never stop it sleeping. "
+                      "Shorter catches more drives that start while it is parked."),
     "DAILY_WAKE_AT": ("num", -1, 23.5, 3600, "Daily wake & read at (hour, -1 = never)", "Polling",
                       "Local time: 7 = 07:00, 7.5 = 07:30. About 2 cents a day. A failed wake is not retried."),
     "MONTHLY_BUDGET": ("num", 0, 9.5, 1, "Monthly spend cap ($)", "Cost",
@@ -492,6 +501,7 @@ class Poller:
         self.read_this_wake = False
         self.last = None               # last flattened read
         self.occupied_rereads = 0      # quick re-reads used since last seen empty, moving or asleep
+        self.woke_rereads = 0          # quick re-reads used since this wake began
         self.unlocked_alerted = False
         self.unlock_confirm_at = 0.0   # >0: an unlocked reading waits for this re-read before any alert
         self.waking_since = 0.0
@@ -781,7 +791,7 @@ class Poller:
                 self.unlock_confirm_at = 0.0
                 self.event("unlock_check", f"Car went {st or 'unreachable'} before the unlock re-read: no alert")
             self.online_since, self.read_this_wake = 0.0, False
-            self.occupied_rereads = 0
+            self.occupied_rereads = self.woke_rereads = 0
             self.set_mode("asleep" if st == "asleep" else "unknown")
         elif stale and not self.read_this_wake:     # online, data stale: no need to wait
             self.online_since = self.online_since or time.time()
@@ -793,14 +803,21 @@ class Poller:
             if self.mode in ("asleep", "unknown"):
                 self.set_mode("online")
             staying_awake = time.time() - self.online_since >= ONLINE_BEFORE_READ - 60
-            due = not self.read_this_wake or time.time() - self.last_read_ts >= PARKED_REREAD
+            sentry = bool(self.last and self.last.get("sentry_mode"))
+            due = not self.read_this_wake or \
+                time.time() - self.last_read_ts >= (SENTRY_REREAD - 60 if sentry else PARKED_REREAD)
             confirm = self.unlock_confirm_at and time.time() >= self.unlock_confirm_at
             # someone was still in it at the last read: don't sit out PARKED_REREAD, they may drive off
             occupied = (self.mode == "parked" and bool(self.last and self.last["is_user_present"])
                         and self.occupied_rereads < OCCUPIED_REREADS
                         and time.time() - self.last_read_ts >= OCCUPIED_EVERY - 60)
-            if (staying_awake and (due or occupied)) or confirm:
-                if occupied and not (due or confirm):
+            # just woke and read as parked: look again at the next few checks, it may be driven off
+            woke = (self.mode == "parked" and self.woke_rereads < WOKE_REREADS
+                    and time.time() - self.last_read_ts >= STATE_EVERY - 60)
+            if (staying_awake and (due or occupied or woke)) or confirm:
+                if woke and not (due or confirm):
+                    self.woke_rereads += 1
+                elif occupied and not (due or confirm):
                     self.occupied_rereads += 1
                 self.read_car()
                 if self.mode == "driving":

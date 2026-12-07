@@ -243,9 +243,19 @@ function renderTyres(c) {
 async function loadTrack() {
   const pts = await api(`api/track?hours=${S.hours}`);
   if (trackLine) trackLine.remove();
-  const lls = pts.map((p) => [p[1], p[2]]);
-  if (lls.length > 1) {
-    trackLine = L.polyline(lls, { color: "#ffb23e", weight: 3, opacity: .85 }).addTo(MAP);
+  // Readings close in time are a drive we watched: solid. A long gap with the car in a new place
+  // is driving nobody saw: dashed straight line, since the real route is unknown.
+  const segs = [];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], z = pts[i];
+    if (a[1] === z[1] && a[2] === z[2]) continue;
+    const seen = z[0] - a[0] <= 20 * 60;
+    segs.push(L.polyline([[a[1], a[2]], [z[1], z[2]]], seen
+      ? { color: "#ffb23e", weight: 3, opacity: .85 }
+      : { color: "#ffb23e", weight: 2, opacity: .6, dashArray: "6 8" }));
+  }
+  if (segs.length) {
+    trackLine = L.featureGroup(segs).addTo(MAP);
     if (S.hours > 24) MAP.fitBounds(trackLine.getBounds(), { padding: [30, 30], maxZoom: 15 });
   }
 }
@@ -374,7 +384,7 @@ async function loadTrips() {
   $("#tripTiles").innerHTML = tile(month.length, "trips this month") + tile(`${dist(miles)} ${distU()}`, "driven this month") +
     tile(whmi(avgEff), "average efficiency (est.)") + tile(trips.some((t) => !t.unseen) ? speed(Math.max(...trips.map((t) => t.max_mph || 0))) : "—", "top speed seen (90 days)");
   if (!trips.length) {
-    $("#tripTable").innerHTML = '<div class="empty">No trips recorded yet. Drives longer than about 30 minutes will show up here.</div>';
+    $("#tripTable").innerHTML = '<div class="empty">No trips recorded yet. Drives show up here once the car has been seen awake and moving.</div>';
   } else {
     $("#tripTable").innerHTML = `<table><thead><tr><th>When</th><th>From → to</th><th class="n">${distU()}</th><th class="n">Battery</th><th class="n">Efficiency</th><th class="n">Top speed</th></tr></thead><tbody>` +
       trips.map((t, i) => `<tr data-i="${i}"><td>${t.unseen ? `${dtFmt(t.end)}<div class="mute" title="Known only from the odometer">unseen, after ${dtFmt(t.start)}</div>` : `${dtFmt(t.start)}<div class="mute">${durFmt(t.end - (t.baseline_ts && t.start - t.baseline_ts < 3600 ? t.baseline_ts : t.start))}</div>`}</td>

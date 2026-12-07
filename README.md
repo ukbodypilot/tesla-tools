@@ -46,11 +46,14 @@ something needs attention.
 A parked Tesla goes to sleep after a quiet spell; anything that talks to it resets that clock and
 costs battery. So:
 
-- The routine check (every 10 minutes by default, free) asks **Tesla's servers** whether the car is
+- The routine check (every 5 minutes by default, free) asks **Tesla's servers** whether the car is
   asleep. That request never reaches the car.
-- The car itself is only read once it has been awake for **30 minutes** unbroken: it is
-  driving, charging or in Sentry Mode anyway. A brief self-wake is left alone.
+- The car itself is only read when it is **already awake**: once at the first check that sees it
+  online, so even short drives are caught part-way, and again at the next two checks if it was
+  parked (it often wakes as you walk up, then drives off). It is never woken for this.
 - While driving it reads every 2 minutes, every 10 while charging, and goes quiet once parked.
+  With Sentry Mode on (which keeps the car awake anyway) a parked car is re-read every 20 minutes,
+  so a drive that starts from a Sentry-on car isn't missed for hours.
   If someone was still in it at that read, it is read again up to three times, 30 minutes
   apart, while it stays online, so a quick drop-off and drive away isn't missed.
 - The only time it wakes the car on its own is **once a day at 07:00** (configurable, -1 = never):
@@ -60,8 +63,9 @@ costs battery. So:
 - There is a **Read now** button (only if the car is already awake) and a **Wake & read** button
   (asks first).
 
-The trade-off: a drive shorter than about 30 minutes may not be recorded, and longer ones show up
-part-way through. The reading taken before a drive still gives the true start, distance and
+The trade-off: a drive of a few minutes from a sleeping car can still slip between two checks,
+and drives show up part-way through. Its miles are not lost: an odometer jump between readings is
+listed as an unseen drive. The reading taken before a drive still gives the true start, distance and
 battery used.
 
 ## Cost

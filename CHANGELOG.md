@@ -4,6 +4,23 @@ All notable changes to tesla-tools. The version is the git tag.
 
 ## [Unreleased]
 
+- **Short drives are caught.** Measured over 12 days, only 11% of the miles driven were seen
+  while driving; the rest were odometer jumps. Two rules caused it, both changed:
+  - The car was only read after 30 minutes unbroken online, so most local drives were over
+    before the first read. Now it's read once at the first check that sees it awake (never woken
+    for it), then every 2 minutes if it's driving. If that read finds it parked, it's read again at
+    the next two checks (5 and 10 minutes): a car often wakes as someone walks up and drives off
+    a few minutes later.
+  - A parked car with Sentry on stays awake, so it was re-read only every 3 hours and drives that
+    started from it went unseen. Now re-read every 20 minutes when the last read showed Sentry on
+    (Settings, "Parked with Sentry on"). Sentry keeps it awake regardless, so these reads never
+    stop it sleeping. Sentry off: still 3 hours.
+  - The awake/asleep check (free) runs every 5 minutes instead of 10, so a wake is noticed sooner.
+  - Extra cost: about $0.75/month for the first-sight reads and their two follow-ups, up to ~$2/month for Sentry re-reads,
+    still under the monthly cap.
+- **Dashboard track:** a gap between readings far apart in time (a drive nobody saw) is drawn as a
+  dashed straight line instead of a solid route.
+
 ## [1.2.0] -- 2026-12-03
 
 - **Daily wake at a set time** (default 07:00, Settings) replaces "wake if no reading for 24 h",
