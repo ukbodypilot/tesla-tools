@@ -4,6 +4,10 @@ All notable changes to tesla-tools. The version is the git tag.
 
 ## [Unreleased]
 
+- **Email when Sentry is on at Home at night.** Once a night, from 21:00 (Settings > Alerts) until
+  06:00, when a reading shows the car parked with Sentry on within 500 m of the place called Home
+  (`home_place` in config.toml, from `places_db`). Uses the reading the poller already takes (a
+  Sentry-on car is re-read every 20 min); never wakes or commands the car. Needs `places_db`.
 - **Parked-drain chart shows % of a full battery lost over each stretch**, not a per-day rate:
   parked overnight from 10% to 5% shows 5%. A 14 h night that lost 4.9% used to show 8.5 (%/day).
   The per-day rate is still in each bar's tooltip and in the "typical loss" tiles.

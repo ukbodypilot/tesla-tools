@@ -586,7 +586,7 @@ async function loadSettings() {
         html += `<div class="field"><label for="s-${s.key}">${esc(s.label)}</label><input type="number" id="s-${s.key}" data-key="${s.key}" min="${s.min}" max="${s.max}" step="any" value="${s.value}">
           ${s.help ? `<div class="help">${esc(s.help)}</div>` : ""}</div>`;
       } else if (s.kind === "flags") {
-        const names = { unlocked: "Parked & unlocked", tyre: "Low tyre", battery: "Low battery at night", car_alert: "Car faults / service required", budget: "Budget reached", broken: "Poller broken" };
+        const names = { unlocked: "Parked & unlocked", tyre: "Low tyre", battery: "Low battery at night", sentry_home: "Sentry on at home at night", car_alert: "Car faults / service required", budget: "Budget reached", broken: "Poller broken" };
         html += `<div><div class="dim" style="margin-bottom:6px">${esc(s.label)}</div><div class="checks">` +
           Object.entries(s.value).map(([k, v]) => `<label><input type="checkbox" data-flag="${k}" ${v ? "checked" : ""}> ${esc(names[k] || k)}</label>`).join("") + "</div></div>";
       } else if (s.kind === "units") {

@@ -32,7 +32,7 @@ something needs attention.
   waiting software, the release notes, and who the car is shared with.
 - **Activity.** Readings, wakes, button presses, alerts and settings changes in one feed.
 - **Email alerts.** Parked and unlocked, a low or uneven tyre, low battery and unplugged in the
-  evening, a new car fault or "service required" alert, the monthly budget reached, or the poller
+  evening, Sentry left on at home at night, a new car fault or "service required" alert, the monthly budget reached, or the poller
   failing for an hour.
 - **Prometheus metrics** at `/metrics`, plus an example Grafana dashboard in `grafana/`.
 

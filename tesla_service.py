@@ -80,12 +80,15 @@ NEARBY_EVERY = 3600          # nearby Superchargers: at most hourly, and only wh
 
 LOW_BATTERY_PCT = 20
 LOW_BATTERY_HOUR = 21        # local hour after which an unplugged low battery is emailed
+SENTRY_HOME_HOUR = 21        # local hour after which Sentry on at Home is emailed (until 06:00)
+SENTRY_HOME_METRES = 500     # "at Home" = this close to the Home place (Tesla's own Home radius is ~500 m)
 TYRE_LOW_BAR = 2.7           # ~39 psi (Model X placard is 42 psi / 2.9 bar)
 TYRE_SPREAD_BAR = 0.35       # one tyre this far below the highest
 PACK_KWH = 95.0              # usable pack size for the efficiency estimate (2019 X 100D)
 HOME_RATE = 0.24             # home electricity $/kWh, for "what if we had charged at home"
 HOME_LOSS_PCT = 10.0         # wall-to-battery loss charging at home: wall kWh = battery kWh / (1 - loss)
-ALERT_ON = {"unlocked": True, "tyre": True, "battery": True, "car_alert": True, "budget": True, "broken": True}
+ALERT_ON = {"unlocked": True, "tyre": True, "battery": True, "sentry_home": True, "car_alert": True,
+            "budget": True, "broken": True}
 UNITS = {"distance": "mi", "pressure": "psi", "temp": "F"}
 
 # Settings the web app may change: name -> (kind, min, max, scale to stored unit, label, group, help).
@@ -106,6 +109,9 @@ SETTINGS = {
                        "Tesla gives a $10 monthly credit, so anything under $10 is a $0 bill."),
     "LOW_BATTERY_PCT": ("num", 5, 50, 1, "Low battery alert below (%)", "Alerts", ""),
     "LOW_BATTERY_HOUR": ("num", 0, 23, 1, "...checked after this hour (0-23)", "Alerts", ""),
+    "SENTRY_HOME_HOUR": ("num", 0, 23, 1, "Sentry on at Home alert after this hour (0-23)", "Alerts",
+                         "Emailed once a night, from this hour until 06:00, when a reading shows Sentry on "
+                         "within 500 m of the place called Home. Sentry keeps the car awake: ~8% a day."),
     "TYRE_LOW_BAR": ("num", 2.0, 3.2, 1, "Tyre alert below (bar)", "Alerts", "2.7 bar = 39 psi"),
     "TYRE_SPREAD_BAR": ("num", 0.1, 1.0, 1, "...or this far below the highest tyre (bar)", "Alerts", ""),
     "ALERT_ON": ("flags", None, None, None, "Email alerts", "Alerts", ""),
@@ -623,6 +629,28 @@ class Poller:
                 if (p < TYRE_LOW_BAR or top - p > TYRE_SPREAD_BAR) and not self.mail.recent("tyre", w, 86400):
                     self.mail.send("tyre", w, f"Low tyre pressure: {w.upper()} {bar_psi(p)}",
                                    "All tyres: " + ", ".join(f"{k.upper()} {bar_psi(v)}" for k, v in tyres.items()))
+        self.check_sentry_home(f)
+
+    def check_sentry_home(self, f: dict):
+        """Sentry on, parked at Home, in the evening: once a night. Uses the reading just taken
+        (a Sentry-on car is re-read every SENTRY_REREAD), never wakes or commands the car."""
+        now = dt.datetime.now()
+        if not (f["sentry_mode"] and self.mode == "parked" and f["latitude"] is not None
+                and (now.hour >= SENTRY_HOME_HOUR or now.hour < 6)):
+            return
+        home = [p for p in charging._places() if p[0].lower() == CONF.get("home_place", "Home").lower()]
+        if not home:
+            return
+        d = charging._metres(f["latitude"], f["longitude"], home[0][1], home[0][2])
+        if d > SENTRY_HOME_METRES:
+            return
+        night = (now - dt.timedelta(hours=12)).date().isoformat()   # 21:00 and 02:00 are the same night
+        if self.mail.recent("sentry_home", night, 20 * 3600):
+            return
+        self.mail.send("sentry_home", night, "Sentry Mode is ON at home",
+                       f"Reading at {time.strftime('%H:%M')}: parked {d:.0f} m from Home with Sentry on, "
+                       f"battery {f['battery_level']:.0f}%. Sentry keeps the car awake (about 8% a day).\n"
+                       f"Turn it off in the Tesla app if it isn't wanted tonight.\n{maps(f)}")
 
     # alerts from what we already know (no car call) ----------------------
     def check_evening_battery(self):
