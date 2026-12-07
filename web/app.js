@@ -26,6 +26,11 @@ const distU = () => U().distance;
 const temp = (c) => c == null ? "—" : (U().temp === "F" ? Math.round(c * 9 / 5 + 32) + "°F" : (+c).toFixed(1) + "°C");
 const pres = (bar) => bar == null ? "—" : (U().pressure === "psi" ? Math.round(bar * 14.5038) : (+bar).toFixed(2));
 const presU = () => U().pressure;
+// battery shown as rated range (like the car's "miles" display) or %. % -> range uses the car's range at 100%.
+const inRange = () => U().battery === "range" && S.status && S.status.range_at_100;
+const pctMi = (p) => p == null ? null : p * S.status.range_at_100 / 100;
+const batt = (p) => p == null ? "—" : inRange() ? dist(pctMi(p)) : Math.round(p);
+const battU = () => inRange() ? " " + distU() : "%";
 const whmi = (v) => v == null ? "—" : (U().distance === "km" ? Math.round(v / 1.609344) + " Wh/km" : v + " Wh/mi");
 const speed = (mph) => mph == null ? "—" : (U().distance === "km" ? Math.round(mph * 1.609344) + " km/h" : Math.round(mph) + " mph");
 const dtFmt = (ts, o = { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) => ts ? new Date(ts * 1000).toLocaleString([], o) : "—";
@@ -124,8 +129,11 @@ async function loadDash() {
   initMap();
   const s = await refreshStatus();
   const c = s.car || {}, d = s.details || {};
-  $("#roBatt").innerHTML = `${c.battery_level != null ? Math.round(c.battery_level) : "--"}<small>%</small>`;
-  $("#roRange").innerHTML = `${c.battery_range != null ? dist(c.battery_range) : "---"}<small>${distU()}</small>`;
+  const pctHtml = `${c.battery_level != null ? Math.round(c.battery_level) : "--"}<small>%</small>`;
+  const rngHtml = `${c.battery_range != null ? dist(c.battery_range) : "---"}<small>${distU()}</small>`;
+  const rf = U().battery === "range";        // range first, like the car set to miles
+  $("#roBatt").innerHTML = rf ? rngHtml : pctHtml; $("#roBattL").textContent = rf ? "Range" : "Battery";
+  $("#roRange").innerHTML = rf ? pctHtml : rngHtml; $("#roRangeL").textContent = rf ? "Battery" : "Range";
   $("#battFill").style.width = (c.battery_level || 0) + "%";
   $("#battLimit").style.left = (d.charge_limit || 80) + "%";
   const charging = ["Charging", "Starting"].includes(c.charging_state);
@@ -389,7 +397,7 @@ async function loadTrips() {
     $("#tripTable").innerHTML = `<table><thead><tr><th>When</th><th>From → to</th><th class="n">${distU()}</th><th class="n">Battery</th><th class="n">Efficiency</th><th class="n">Top speed</th></tr></thead><tbody>` +
       trips.map((t, i) => `<tr data-i="${i}"><td>${t.unseen ? `${dtFmt(t.end)}<div class="mute" title="Known only from the odometer">unseen, after ${dtFmt(t.start)}</div>` : `${dtFmt(t.start)}<div class="mute">${durFmt(t.end - (t.baseline_ts && t.start - t.baseline_ts < 3600 ? t.baseline_ts : t.start))}</div>`}</td>
         <td>${esc(t.from || "elsewhere")} → ${esc(t.to || "elsewhere")}</td><td class="n">${dist(t.miles, 1)}</td>
-        <td class="n">${t.battery_start != null ? Math.round(t.battery_start) : "—"}% → ${t.battery_end != null ? Math.round(t.battery_end) : "—"}%</td>
+        <td class="n">${batt(t.battery_start)} → ${batt(t.battery_end)}${battU()}</td>
         <td class="n">${whmi(t.wh_per_mile)}</td><td class="n">${speed(t.max_mph)}</td></tr>`).join("") + "</tbody></table>";
   }
   if (!TMAP) { TMAP = L.map("tripMap").setView([37.7, -122.2], 10); addBase(TMAP); }
@@ -429,7 +437,7 @@ async function loadCharging() {
       return `<tr><td>${dtFmt(s.start)}</td><td>${s.ongoing ? '<span class="ok-t">charging now</span>' : durFmt(s.end - s.start)}</td>
         <td>${s.place ? esc(s.place) : s.lat != null ? `<a href="https://maps.google.com/?q=${s.lat},${s.lon}" target="_blank" rel="noopener">map</a>` : "—"}</td>
         <td><span class="pill ${s.fast ? "amb-t" : "ok-t"}">${esc(s.kind)}</span></td>
-        <td class="n">${Math.round(a)}% → ${Math.round(b)}%<span class="minibar"><i style="left:${a}%;width:${Math.max(b - a, 1)}%"></i></span></td>
+        <td class="n">${batt(a)} → ${batt(b)}${battU()}<span class="minibar"><i style="left:${a}%;width:${Math.max(b - a, 1)}%"></i></span></td>
         <td class="n">${(s.kwh || 0).toFixed(1)}</td><td class="n">${Math.round(s.peak_kw)}</td><td class="n">${Math.round(s.avg_kw || 0)}</td>
         <td class="n">${s.max_v || "—"} V · ${s.max_a || "—"} A</td></tr>`;
     }).join("") + "</tbody></table>";
@@ -542,18 +550,27 @@ $("#svcSync").addEventListener("click", async (e) => {
 async function loadBattery() {
   if (!S.status) await refreshStatus();
   const b = await api(`api/battery?days=${S.days}`);
+  const mi = inRange();
   const perDay = (v) => v != null ? v.toFixed(1) + " %/day" : "—";
+  const miDay = (v) => v != null ? dist(v, 1) + " " + distU() + "/day" : "—";
   const ser = b.series;
   const full = ser.filter((p) => p[3]).map((p) => [p[0], U().distance === "km" ? p[3] * 1.609344 : p[3]]);
   const wear = b.range_at_100_first && b.range_at_100_latest ? ((b.range_at_100_latest - b.range_at_100_first) / b.range_at_100_first * 100) : null;
   $("#battTiles").innerHTML = tile(b.range_at_100_latest ? `${dist(b.range_at_100_latest)} ${distU()}` : "—", "range at 100% (latest)") +
     tile(wear != null ? (wear >= 0 ? "+" : "") + wear.toFixed(1) + "%" : "—", `change over ${S.days} days`) +
-    tile(perDay(b.drain_median.off), "typical loss parked, Sentry off") + tile(perDay(b.drain_median.on), "typical loss parked, Sentry on") +
+    (mi ? tile(miDay(b.drain_median_miles.off), "typical loss parked, Sentry off") + tile(miDay(b.drain_median_miles.on), "typical loss parked, Sentry on")
+      : tile(perDay(b.drain_median.off), "typical loss parked, Sentry off") + tile(perDay(b.drain_median.on), "typical loss parked, Sentry on")) +
     tile(b.awake_by_day.length ? Math.round(b.awake_by_day.reduce((a, d) => a + d[1], 0) / b.awake_by_day.length) + "%" : "—", "time awake (average)");
-  lineChart($("#battChart"), ser.map((p) => [p[0], p[1]]), { yMin: 0, yMax: 100, fmtY: (v) => v + "%", fmtTip: (v) => Math.round(v) + "%" });
+  const k = U().distance === "km" ? 1.609344 : 1;
+  $("#battChartH").textContent = mi ? `Range (${distU()})` : "Battery level (%)";
+  if (mi) lineChart($("#battChart"), ser.filter((p) => p[2] != null).map((p) => [p[0], p[2] * k]), { yMin: 0, fmtY: (v) => Math.round(v), fmtTip: (v) => Math.round(v) + " " + distU() });
+  else lineChart($("#battChart"), ser.map((p) => [p[0], p[1]]), { yMin: 0, yMax: 100, fmtY: (v) => v + "%", fmtTip: (v) => Math.round(v) + "%" });
   lineChart($("#fullChart"), full, { fmtY: (v) => Math.round(v), fmtTip: (v) => Math.round(v) + " " + distU(), step: false });
-  barChart($("#drainChart"), b.drains.map((d) => [d.to, d.pct_lost, new Date(d.to * 1000).toLocaleDateString([], { day: "numeric", month: "short" }),
-    `${d.hours} h parked (${d.pct_per_day.toFixed(1)} %/day), Sentry ${d.sentry}, ending ${dtFmt(d.to)}`, "s-" + d.sentry]), { fmt: (v) => v.toFixed(1) + "% of full", minH: 2 });
+  $("#drainChartH").textContent = mi ? `Range lost while parked (${distU()})` : "Battery lost while parked (% of a full battery)";
+  $("#drainUnitNote").textContent = mi ? "Rated range lost over each stretch." : "Percentage points of a full pack lost over each stretch (10% → 5% shows 5%), from rated range.";
+  barChart($("#drainChart"), b.drains.map((d) => [d.to, mi ? d.miles_lost * k : d.pct_lost, new Date(d.to * 1000).toLocaleDateString([], { day: "numeric", month: "short" }),
+    `${d.hours} h parked (${mi ? dist(d.miles_per_day, 1) + " " + distU() : d.pct_per_day.toFixed(1) + " %"}/day), Sentry ${d.sentry}, ending ${dtFmt(d.to)}`, "s-" + d.sentry]),
+    { fmt: (v) => mi ? v.toFixed(1) + " " + distU() : v.toFixed(1) + "% of full", minH: 2 });
   barChart($("#awakeChart"), b.awake_by_day.map((d) => [d[0], d[1], d[0].slice(5), d[0]]), { fmt: (v) => v + "% awake", yMin1: 100 });
 }
 $$("[data-days]").forEach((btn) => btn.addEventListener("click", () => {
@@ -596,7 +613,8 @@ async function loadSettings() {
         const sel = (k, opts) => `<select data-unit="${k}">${opts.map(([v, l]) => `<option value="${v}" ${s.value[k] === v ? "selected" : ""}>${l}</option>`).join("")}</select>`;
         html += `<div class="field"><label>Distance</label>${sel("distance", [["mi", "miles"], ["km", "kilometres"]])}</div>
           <div class="field"><label>Tyre pressure</label>${sel("pressure", [["psi", "psi"], ["bar", "bar"]])}</div>
-          <div class="field"><label>Temperature</label>${sel("temp", [["F", "°F"], ["C", "°C"]])}</div>`;
+          <div class="field"><label>Temperature</label>${sel("temp", [["F", "°F"], ["C", "°C"]])}</div>
+          <div class="field"><label>Battery shown as</label>${sel("battery", [["range", "range (miles / km)"], ["pct", "percent"]])}</div>`;
       }
     }
     html += "</div></div>";

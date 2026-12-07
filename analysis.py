@@ -156,6 +156,7 @@ def drain_stretches(rs: list[dict], states: list) -> list[dict]:
         lost = max(0.0, a["battery_range"] - b["battery_range"])
         out.append({"from": a["ts"], "to": b["ts"], "hours": round(hours, 1), "sentry": sentry,
                     "miles_lost": round(lost, 1), "pct_lost": round(lost / full * 100, 1),
+                    "miles_per_day": round(lost / hours * 24, 1),
                     "pct_per_day": round(lost / full * 100 / hours * 24, 2)})
     return out
 
@@ -173,6 +174,8 @@ def battery(db_path, days: float) -> dict:
     drains = [d for d in drain_stretches(rs, every) if d["to"] >= since]
     medians = {k: round(statistics.median(v), 2) if v else None
                for k in ("on", "off") for v in [[d["pct_per_day"] for d in drains if d["sentry"] == k]]}
+    medians_mi = {k: round(statistics.median(v), 1) if v else None
+                  for k in ("on", "off") for v in [[d["miles_per_day"] for d in drains if d["sentry"] == k]]}
     awake: dict[str, list[int]] = {}
     for s in states:
         d = dt.date.fromtimestamp(s["ts"]).isoformat()
@@ -184,6 +187,7 @@ def battery(db_path, days: float) -> dict:
         "series": series,
         "drains": drains[-30:],
         "drain_median": medians,
+        "drain_median_miles": medians_mi,
         "awake_by_day": [[d, round(v[0] / v[1] * 100)] for d, v in sorted(awake.items())],
         "range_at_100_latest": full[-1] if full else None,
         "range_at_100_first": full[0] if full else None,

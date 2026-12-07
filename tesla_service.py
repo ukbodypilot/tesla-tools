@@ -90,7 +90,7 @@ HOME_RATE = 0.24             # home electricity $/kWh, for "what if we had charg
 HOME_LOSS_PCT = 10.0         # wall-to-battery loss charging at home: wall kWh = battery kWh / (1 - loss)
 ALERT_ON = {"unlocked": True, "tyre": True, "battery": True, "sentry_home": True, "car_alert": True,
             "budget": True, "broken": True}
-UNITS = {"distance": "mi", "pressure": "psi", "temp": "F"}
+UNITS = {"distance": "mi", "pressure": "psi", "temp": "F", "battery": "pct"}   # battery: pct | range
 
 # Settings the web app may change: name -> (kind, min, max, scale to stored unit, label, group, help).
 # Stored in the settings table and applied by overwriting these module globals (all are read at
@@ -270,7 +270,7 @@ def apply_settings(values: dict) -> dict:
         elif kind == "flags":
             clean[k] = {a: bool(v.get(a, ALERT_ON.get(a))) for a in ALERT_ON}
         elif kind == "units":
-            ok = {"distance": ("mi", "km"), "pressure": ("psi", "bar"), "temp": ("F", "C")}
+            ok = {"distance": ("mi", "km"), "pressure": ("psi", "bar"), "temp": ("F", "C"), "battery": ("pct", "range")}
             clean[k] = {a: (v.get(a) if v.get(a) in ok[a] else UNITS[a]) for a in ok}
     for k, v in clean.items():
         globals()[k] = v

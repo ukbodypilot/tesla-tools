@@ -4,6 +4,11 @@ All notable changes to tesla-tools. The version is the git tag.
 
 ## [Unreleased]
 
+- **Battery shown as range** (Settings > Display > "Battery shown as", like the car's miles
+  display). Range mode puts range first on the Dashboard, shows trips and charging sessions in
+  miles/km, plots range instead of %, and the parked-drain chart and tiles show range lost
+  (miles/km, per stretch and per day). Trip and charging % convert with the car's median range at
+  100% (new `range_at_100` in /api/status). Default stays percent.
 - **Sentry turned off automatically at Home at night** (Settings > Sentry at home, on by default).
   When a reading from 21:00 to 06:00 finds the car parked within 500 m of Home with Sentry on, the
   poller sends `set_sentry_mode` off: one command (~0.1¢), at most once a night, never waking the car,

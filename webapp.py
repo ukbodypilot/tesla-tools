@@ -173,6 +173,9 @@ def status(c) -> dict:
     # "offline" counts too: a parked car that drops off after a reading has (almost always) gone to deep sleep; on
     # 2026-11-28 the car went online -> offline and the page kept showing a 16:04 open door as current.
     slept = bool(st and last and st["state"] in ("asleep", "offline") and st["ts"] > last["ts"])
+    fulls = [r[0] / r[1] * 100 for r in c.execute(
+        "SELECT battery_range, battery_level FROM reads WHERE battery_level >= 20 AND battery_range > 0 "
+        "ORDER BY ts DESC LIMIT 60")]
     api = object.__new__(svc.Tesla)   # budget helpers only need .db; use this request's connection
     api.db = c
     return {
@@ -215,6 +218,7 @@ def status(c) -> dict:
                    "allowance_today": round(api.daily_allowance(), 3), "cap": svc.MONTHLY_BUDGET,
                    "requests_today": api.used_today()},
         "units": svc.UNITS,
+        "range_at_100": round(sorted(fulls)[len(fulls) // 2], 1) if fulls else None,   # rated miles per 100%
         "pack_kwh": svc.PACK_KWH,
         "grafana": svc.GRAFANA_URL,
         "home_rate_label": svc.CONF["home_rate_label"],
