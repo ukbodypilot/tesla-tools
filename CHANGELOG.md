@@ -4,6 +4,15 @@ All notable changes to tesla-tools. The version is the git tag.
 
 ## [Unreleased]
 
+- **Fix: "unlocked, someone in the car" shown all evening.** A reading taken just after parking (driver
+  still in, doors unlocked on Park) was the last one: the first re-read waited 30 min and the car went
+  offline seconds before it. The first re-read of a parked, occupied car now comes 10 min after the
+  reading (`OCCUPIED_FIRST`); the next ones keep the 30 min spacing.
+- **`/api/status` says what is known now.** A new `current` block (`occupied`, `locked`, `fresh`,
+  `age_min`, `note`) sits next to `car`, the last reading: a car asleep since the reading has nobody in
+  it, and an old reading taken unlocked with someone in it leaves the lock unknown. The dashboard's lock
+  lamp and the Last reading panel use it.
+
 - **Fix: an update could take up to an hour to show.** Scripts and styles are cached for an hour,
   so a browser kept the old app.js after an upgrade. The page now links each one with its file's
   modification time (`app.js?v=…`), so a changed file is fetched straight away.

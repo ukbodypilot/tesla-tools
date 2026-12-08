@@ -169,6 +169,42 @@ def _raw_latest(c) -> dict:
     return json.loads(gzip.decompress(r[0])) if r else {}
 
 
+FRESH = 10 * 60   # a reading this recent is taken as how the car is now
+
+
+def current_state(car: dict, st, slept: bool, now: float) -> dict:
+    """What is known about the car NOW, next to `car` (the last reading, which can be hours old).
+
+    occupied: Tesla's is_user_present. A car that has gone to sleep since the reading has nobody in it (it does
+      not sleep while someone is inside). An old reading with nobody in it stays "no".
+    locked: an old reading taken unlocked with someone in it says nothing about now: they got out after it and
+      walk-away lock happened (or not) unseen. Otherwise the reading's value, as of its time.
+    None = unknown. On 2026-12-07 the 16:47 reading (just parked, driver still in, doors auto-unlocked) was shown
+    as "unlocked, someone in the car" all evening while the car slept."""
+    if not car or not car.get("ts"):
+        return {"as_of": None, "age_min": None, "fresh": False, "occupied": None, "locked": None,
+                "note": "No reading yet."}
+    age = now - car["ts"]
+    fresh = age <= FRESH and not slept
+    present, locked = bool(car.get("is_user_present")), car.get("locked")
+    locked = None if locked is None else bool(locked)
+    asleep = slept and st and st["state"] == "asleep"
+    at = time.strftime("%H:%M", time.localtime(car["ts"]))
+    if fresh:
+        occupied, note = present, "The last reading is current."
+    elif asleep:
+        occupied, note = False, f"Asleep since the {at} reading, so nobody is in it."
+    elif present:
+        occupied, note = None, f"Someone was in it at the {at} reading; not read since."
+    else:
+        occupied, note = False, f"Nobody was in it at the {at} reading."
+    if not fresh and present and locked is False:
+        locked = None
+        note += f" It was unlocked with someone in it at {at}, so the lock state now is unknown."
+    return {"as_of": car["ts"], "age_min": round(age / 60), "fresh": fresh, "occupied": occupied,
+            "locked": locked, "note": note}
+
+
 def status(c) -> dict:
     raw = _raw_latest(c)
     cs, cl, vs = raw.get("charge_state", {}), raw.get("climate_state", {}), raw.get("vehicle_state", {})
@@ -181,6 +217,7 @@ def status(c) -> dict:
     # "offline" counts too: a parked car that drops off after a reading has (almost always) gone to deep sleep; on
     # 2026-11-28 the car went online -> offline and the page kept showing a 16:04 open door as current.
     slept = bool(st and last and st["state"] in ("asleep", "offline") and st["ts"] > last["ts"])
+    current = current_state(car, st, slept, time.time())
     fulls = [r[0] / r[1] * 100 for r in c.execute(
         "SELECT battery_range, battery_level FROM reads WHERE battery_level >= 20 AND battery_range > 0 "
         "ORDER BY ts DESC LIMIT 60")]
@@ -196,6 +233,7 @@ def status(c) -> dict:
         "next_poll_at": poller.next_poll_at or None,
         "waking": bool(poller.waking_since),
         "car": car,
+        "current": current,
         "place": charging._place(car.get("latitude"), car.get("longitude"), charging._places()) if car else None,
         "details": {
             "charge_limit": cs.get("charge_limit_soc"), "charge_amps": cs.get("charge_current_request"),

@@ -69,7 +69,9 @@ STALE_READ_AFTER = 24 * 3600 # an online car with a reading this old is read at 
 WAKE_WAIT = 10 * 60          # give a woken car this long to come online, then give up
 ONLINE_BEFORE_READ = 0       # online this long, unbroken, before the first read. Was 30 min (leave brief
                              # self-wakes alone), which missed nearly every drive under ~30 min
-OCCUPIED_EVERY = 30 * 60     # spacing of the OCCUPIED_REREADS
+OCCUPIED_EVERY = 30 * 60     # spacing of the OCCUPIED_REREADS after the first
+OCCUPIED_FIRST = 10 * 60     # the first one: a car parked with the driver still in it stays online only ~25 min,
+                             # and at 30 min the re-read missed it by seconds (2026-12-07 16:47 -> offline 17:17:31)
 WOKE_REREADS = 2             # a car first seen awake and parked: read again at this many of the next state
                              # checks. It often wakes as someone walks up, and drives off minutes later
 # Tesla gives each developer account a $10/month credit: stay under it and the bill is $0.
@@ -875,7 +877,8 @@ class Poller:
             # someone was still in it at the last read: don't sit out PARKED_REREAD, they may drive off
             occupied = (self.mode == "parked" and bool(self.last and self.last["is_user_present"])
                         and self.occupied_rereads < OCCUPIED_REREADS
-                        and time.time() - self.last_read_ts >= OCCUPIED_EVERY - 60)
+                        and time.time() - self.last_read_ts
+                        >= (OCCUPIED_FIRST if self.occupied_rereads == 0 else OCCUPIED_EVERY) - 60)
             # just woke and read as parked: look again at the next few checks, it may be driven off
             woke = (self.mode == "parked" and self.woke_rereads < WOKE_REREADS
                     and time.time() - self.last_read_ts >= STATE_EVERY - 60)

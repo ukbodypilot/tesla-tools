@@ -106,11 +106,13 @@ async function refreshStatus() {
   // An old reading taken with someone in the car (Tesla's is_user_present) says nothing about the lock now:
   // they got out and walk-away lock (or not) happened after it. Grey "Lock ?" instead of a red alarm. Red stays
   // for unlocked with nobody in it, the case the poller re-checks and emails about.
-  const inUse = unlocked && c.is_user_present && lockAge > 10 * 60;
-  if (inUse) setLed("#ledLock", "", "Lock ? · in use" + lockAt);
+  // The server's `current` block decides (same rule, plus "asleep since"); the local test is the fallback.
+  const cur = s.current || {};
+  const inUse = cur.as_of ? (cur.locked === null && unlocked) : (unlocked && c.is_user_present && lockAge > 10 * 60);
+  if (inUse) setLed("#ledLock", "", "Lock ?" + (cur.occupied === false ? "" : " · in use") + lockAt);
   else setLed("#ledLock", unlocked ? "err" : c.locked ? "ok" : "", (unlocked ? "Unlocked" : c.locked ? "Locked" : "Lock ?") + lockAt);
   $("#ledLock").title = !c.ts ? "No reading yet" : inUse
-    ? `Last reading (${new Date(c.ts * 1000).toLocaleString()}) was unlocked with someone in the car, so the lock state now is unknown`
+    ? (cur.note || `Last reading (${new Date(c.ts * 1000).toLocaleString()}) was unlocked with someone in the car, so the lock state now is unknown`)
     : `Lock state as of the last reading, ${new Date(c.ts * 1000).toLocaleString()}`;
   const plugged = c.charging_state && c.charging_state !== "Disconnected";
   const charging = ["Charging", "Starting"].includes(c.charging_state);
@@ -229,8 +231,11 @@ function renderLastRead(s) {
   const dr = d.doors || {}, wn = d.windows || {}, tr = d.trunks || {};
   const gear = { P: "Park", D: "Drive", R: "Reverse", N: "Neutral" }[c.shift_state] || (c.shift_state ? esc(c.shift_state) : '<span class="mute">— (none: parked asleep or idle)</span>');
   $("#readAt").textContent = `(${dtFmt(c.ts, { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" })}, ${ago(c.ts)}; raw)`;
+  const cur = s.current || {};
+  const nowBit = cur.as_of && !cur.fresh
+    ? ` · <b>now: ${cur.occupied === false ? "No" : cur.occupied ? "Yes" : "unknown"}</b> <span class="mute">${esc(cur.note || "")}</span>` : "";
   kv(el, [
-    ["Someone in the car", yesno(c.is_user_present, "Yes", "No") + ' <span class="mute">is_user_present</span>'],
+    ["Someone in the car", yesno(c.is_user_present, "Yes", "No") + ' <span class="mute">is_user_present</span>' + nowBit],
     ["Locked", c.locked == null ? '<span class="mute">—</span>' : c.locked ? '<span class="ok-t">Locked</span>' : '<span class="err-t">Unlocked</span>'],
     ["Doors", `driver ${oc(dr.df)} · passenger ${oc(dr.pf)} · rear left ${oc(dr.dr)} · rear right ${oc(dr.pr)}`],
     ["Windows", `driver ${oc(wn.fd_window)} · passenger ${oc(wn.fp_window)} · rear left ${oc(wn.rd_window)} · rear right ${oc(wn.rp_window)}`
